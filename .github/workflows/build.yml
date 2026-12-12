@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test build tooling
+        run: python -m unittest discover -s scripts/tests -v
+
+  build:
+    name: Build esp32s3-lcd-ui
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          source $IDF_PATH/export.sh
+          python scripts/build.py esp32s3-lcd-ui --name esp32s3-lcd-ui
+
+      - name: Upload merged binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi_esp32s3-lcd-ui_${{ github.sha }}
+          path: build/merged-binary.bin
+          if-no-files-found: error
