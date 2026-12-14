@@ -752,6 +752,10 @@ void McpServer::DoToolCall(int id, const std::string& tool_name, const cJSON* to
                 } else if (argument.type() == kPropertyTypeString && cJSON_IsString(value)) {
                     argument.set_value<std::string>(value->valuestring);
                     found = true;
+                } else if (argument.type() == kPropertyTypeString && cJSON_IsNumber(value)) {
+                    /* 字符串参数也接受 JSON 数字（如 delay_seconds: 30） */
+                    argument.set_value<std::string>(std::to_string(value->valueint));
+                    found = true;
                 }
             }
 

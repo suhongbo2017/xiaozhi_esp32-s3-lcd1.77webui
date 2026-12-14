@@ -154,6 +154,41 @@ OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音
    双击 BOOT 在屏幕上显示管理页二维码，手机扫码即可打开。
 4. 管理页可修改 Wi-Fi、设备参数、自定义 GPIO、查看日志、执行 OTA 与资源更新。
 
+### 定时开关（语音）
+
+自定义 GPIO 开关支持定时翻转，一句话即可落到硬件上，不需要一直说“现在关”：
+
+- “30 秒后关掉台灯”
+- “过一分钟打开风扇”（模型会换算成 `delay_seconds=60`）
+- “十秒后关”
+- “取消台灯的定时” / “还有哪些定时”
+
+设备端工具（可在 `GET /api/mcp_tools` 的返回里确认已注册）：
+
+| 工具 | 参数 | 说明 |
+| --- | --- | --- |
+| `self.gpio.set` | `device`, `state`, `delay_seconds`（可选） | `state` 为 `on`/`off`/`toggle`；`delay_seconds` 缺省 0 表示立即执行，大于 0 表示安排定时并立即返回 |
+| `self.gpio.timer.list` | 无 | 列出挂起的定时：开关名、目标状态、剩余秒数 |
+| `self.gpio.timer.cancel` | `device`（或 `id`） | 取消该开关的定时，不影响开关当前状态 |
+| `self.gpio.list` | 无 | 开关状态；已设定时的会显示“（定时：28 秒后关）” |
+
+规则：
+
+- 同一开关已有未到期的定时时，新的定时会替换旧的，回复里会说明原定时间。
+- 每个开关只保留一条定时，设备端最多 8 条；设备重启后定时自然消失，**不影响 NVS 里的开关配置**。
+- 定时到点后会重新读取开关当前状态再执行（`toggle` 为翻转当时状态）。
+
+验证：对设备说“30 秒后关掉台灯”，管理页日志接口应依次出现
+`[GPIO] timer scheduled device=台灯 state=off in=30s` 和约 30 秒后的
+`[GPIO] timer fired device=台灯 state=off`：
+
+```sh
+curl "http://<设备IP>/api/log?n=200" | grep "\[GPIO\] timer"
+```
+
+定时挂起期间再次唤醒小智说“台灯现在是什么状态”或直接问“还有哪些定时”，
+`self.gpio.list` / `self.gpio.timer.list` 会返回剩余秒数；到点后开关状态应改变。
+
 ## 已知问题与限制
 
 - **SD 卡挂载仍不稳**：早期固件 4-bit 挂载返回 `0x107`（`ESP_ERR_TIMEOUT`，卡对 CMD1/ACMD41

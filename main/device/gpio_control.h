@@ -11,6 +11,7 @@
  * - 最多 4 路，每路：名称 / GPIO 号 / 有效电平 / 初始状态
  * - 引脚安全：板子自用脚 + flash/USB/UART 等一律拒绝（含冲突提示）
  * - 语音控制：注册 MCP 工具 self.gpio.list / self.gpio.set，大模型可直接调用
+ * - 定时控制：self.gpio.set 的 delay_seconds 秒后自动执行；可查/取消挂起的定时
  */
 struct GpioSwitchConfig {
     std::string name;
@@ -34,13 +35,23 @@ public:
 
     /** 按名称控制；state 支持 "on"/"off"/"toggle"/"1"/"0" */
     bool SetByState(const std::string& name_or_index, const std::string& state, std::string* message);
+    /**
+     * 带延时控制：delay_seconds > 0 时用一次性 esp_timer 安排，立即返回；
+     * 同一开关已有定时会被替换。delay_seconds <= 0 等同 SetByState。
+     */
+    bool SetByStateDelayed(const std::string& name_or_index, const std::string& state,
+                           int delay_seconds, std::string* message);
+    /** 取消该开关挂起的定时；message 说明取到与否 */
+    bool CancelTimer(const std::string& name_or_index, std::string* message);
+    /** 当前挂起的定时（开关名、目标状态、剩余秒数），给大模型看的 */
+    std::string DescribeTimers() const;
     bool SetState(const std::string& name, bool on);
     bool GetState(const std::string& name, bool* on) const;
 
     /** 形如 "打印机灯光(GPIO3)=开; 台灯(GPIO12)=关"，给大模型看的 */
     std::string Describe() const;
 
-    /** 注册通用工具（幂等）：self.gpio.list / self.gpio.set */
+    /** 注册通用工具（幂等）：self.gpio.list / self.gpio.set / self.gpio.timer.* */
     void RegisterMcpTools();
 
     /** 按当前配置重建"每路独立工具"：self.gpio.sw{n}_on / _off / _state */
