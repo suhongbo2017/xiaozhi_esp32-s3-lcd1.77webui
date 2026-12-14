@@ -253,21 +253,15 @@ private:
         return true;
     }
 
-    /* 兜底释放：正常失败路径上 mount 已 deinit，只有控制器仍初始化时才真正 deinit，
-     * 避免对同一控制器二次释放（sdmmc_host_deinit 会返回 ESP_ERR_INVALID_STATE）。 */
-    static void ReleaseSdHostIfInitialized() {
-        sdmmc_host_state_t state = {};
-        if (sdmmc_host_get_state(&state) != ESP_OK || !state.host_initialized) {
-            return;
-        }
-        esp_err_t ret = sdmmc_host_deinit();
-        if (ret == ESP_OK) {
-            ESP_LOGI(TAG, "SDMMC host released");
-        } else {
-            ESP_LOGW(TAG, "SDMMC host release failed: %s", esp_err_to_name(ret));
-        }
-    }
-
+    /* 注意：不要在这里调用 sdmmc_host_get_state()/sdmmc_host_deinit() 做“兜底释放”。
+     * esp_vfs_fat_sdmmc_mount() 失败时已经通过 host.deinit_p(slot) 释放了控制器
+     * （IDF v6.0.2 vfs_fat_sdmmc.c cleanup → call_host_deinit）。
+     * 而 IDF v6.0.2 的 sdmmc_host_deinit_slot() 只把 slot 置空，没有清 s_ctlr：
+     *   sdmmc_host_deinit_slot() { ...; sd_host_del_controller(s_ctlr); ... } // s_ctlr 残留
+     * 随后 sdmmc_host_get_state() 会拿这个已释放的 s_ctlr 报告 host_initialized=true，
+     * 再调 sdmmc_host_deinit() 就会从释放内存里取 del_ctlr 函数指针并跳到野地址
+     * （实机表现为 InstructionFetchError，PC 落在 PSRAM 堆地址）。
+     * 因此失败后直接返回/重试；重试时 sdmmc_host_init() 会覆盖 s_ctlr。 */
 #if SD_SPI_PROBE
     /* 可选探测：同一组引脚改走 SPI（CLK/CMD→MOSI/D0→MISO，CS 借用 D3）。
      * 仅用于定位问题，失败不影响启动。 */
@@ -346,8 +340,9 @@ private:
         ESP_LOGW(TAG, "SD SPI probe skipped (SD_SPI_PROBE=0)");
 #endif
 
-        ReleaseSdHostIfInitialized();
-        ESP_LOGE(TAG, "SD card unavailable: 优先查卡座接触/3V3 供电/CMD 上拉(~10k)，再看 CLK/CMD/D0 走线");
+        /* 三次失败路径都已由 mount 内部 deinit；这里只报告，不再触碰 SDMMC host。 */
+        ESP_LOGE(TAG, "未检测到 SD 卡：4-bit/1-bit/400kHz 三次尝试均失败，SD 功能已跳过；"
+                      "请查卡座接触、3V3 供电、CMD 上拉(~10k) 以及 CLK/CMD/D0 走线");
     }
 
 public:
