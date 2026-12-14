@@ -419,7 +419,7 @@ bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seco
             char buf[320];
             snprintf(buf, sizeof(buf),
                      "「%s」已有定时：%s。要改成 %d 秒后%s吗？"
-                     "需要用户确认后才能替换；确认后带 confirm=true 再调用。",
+                     "需要用户确认后才能替换；确认时重复本次 delay_seconds 并带 confirm=true 再调用。",
                      device.c_str(), old_state.c_str(), delay_seconds, TargetVerb(mode));
             if (message != nullptr) {
                 *message = buf;
@@ -871,7 +871,8 @@ void GpioControl::RegisterMcpTools() {
         "必须调用本工具并带上 delay_seconds（一分钟=60），不要只是口头答应。"
         "confirm 可选布尔，默认 false：若该开关已有未到期定时，默认绝不覆盖，工具会返回一句"
         "“已有定时…要改吗”的确认话术；必须先把这句话原样转述给用户，等用户明确同意后，"
-        "再带 confirm=true 调用一次才会替换。禁止在用户未确认时自行传 confirm=true。",
+        "用相同的 device/state/delay_seconds 并带 confirm=true 再调用一次才会替换。"
+        "禁止在用户未确认时自行传 confirm=true。",
         PropertyList({Property("device", kPropertyTypeString),
                       Property("state", kPropertyTypeString),
                       Property("delay_seconds", kPropertyTypeString, std::string("0")),

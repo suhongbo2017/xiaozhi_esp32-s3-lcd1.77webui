@@ -187,7 +187,7 @@ OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音
 用户：30 秒后关掉台灯
 小智：台灯已有定时：15 秒后关闭。要改成 30 秒后关闭吗？需要用户确认后才能替换。
 用户：好，改吧
-（模型带 confirm=true 再次调用 self.gpio.set）
+（模型带相同的 device/state/delay_seconds 和 confirm=true 再次调用 self.gpio.set）
 小智：已替换：「台灯」原 15 秒后关闭 → 新 30 秒后关闭。
 ```
 
