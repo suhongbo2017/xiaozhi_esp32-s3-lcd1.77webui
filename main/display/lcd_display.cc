@@ -408,6 +408,13 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
 }
 
 LcdDisplay::~LcdDisplay() {
+    /* 先停轮询，避免析构过程中回调再碰 LVGL 对象 */
+    if (timer_countdown_timer_ != nullptr) {
+        esp_timer_stop(timer_countdown_timer_);
+        esp_timer_delete(timer_countdown_timer_);
+        timer_countdown_timer_ = nullptr;
+    }
+
     SetPreviewImage(nullptr);
 
     // Clean up GIF controller
@@ -419,11 +426,6 @@ LcdDisplay::~LcdDisplay() {
     if (preview_timer_ != nullptr) {
         esp_timer_stop(preview_timer_);
         esp_timer_delete(preview_timer_);
-    }
-    if (timer_countdown_timer_ != nullptr) {
-        esp_timer_stop(timer_countdown_timer_);
-        esp_timer_delete(timer_countdown_timer_);
-        timer_countdown_timer_ = nullptr;
     }
 
     if (preview_image_ != nullptr) {
@@ -495,13 +497,6 @@ void LcdDisplay::CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme) {
 }
 
 void LcdDisplay::UpdateTimerCountdown() {
-    {
-        DisplayLockGuard lock(this);
-        if (timer_countdown_label_ == nullptr) {
-            return;
-        }
-    }
-
     auto pending = GpioControl::GetInstance().PendingTimers();
     auto fired = GpioControl::GetInstance().TakeFiredTimerEvents();
 
