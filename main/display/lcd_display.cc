@@ -316,8 +316,11 @@ LcdDisplay::~LcdDisplay() {
         esp_timer_delete(timer_countdown_timer_);
         timer_countdown_timer_ = nullptr;
     }
-    GpioTimerCountdown::Unregister(timer_countdown_label_);
-    timer_countdown_label_ = nullptr;
+    if (timer_countdown_label_ != nullptr) {
+        GpioTimerCountdown::Unregister(timer_countdown_label_);
+        lv_obj_delete(timer_countdown_label_);
+        timer_countdown_label_ = nullptr;
+    }
 
     SetPreviewImage(nullptr);
 
@@ -382,13 +385,15 @@ bool LcdDisplay::Lock(int timeout_ms) { return lvgl_port_lock(timeout_ms); }
 void LcdDisplay::Unlock() { lvgl_port_unlock(); }
 
 void LcdDisplay::CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme) {
-    if (parent == nullptr || theme == nullptr || theme->text_font() == nullptr) {
+    if (parent == nullptr || theme == nullptr) {
         return;
     }
+    /* 底部 overlay：不进入 container_ 的 flex 布局，不占聊天区高度，
+     * 与待机/二维码/音乐页同一 y。字体固定 12，缺字时回退 GPIO47 25s。 */
     timer_countdown_label_ =
-        GpioTimerCountdown::Register(parent, LV_ALIGN_DEFAULT, 0, 0, width_ / 2,
-                                     theme->text_font()->font(), theme->text_color(),
-                                     LV_TEXT_ALIGN_RIGHT);
+        GpioTimerCountdown::Register(parent, LV_ALIGN_BOTTOM_MID, 0, 0, LV_HOR_RES - 6,
+                                     &lv_font_montserrat_12, theme->text_color(),
+                                     LV_TEXT_ALIGN_CENTER);
     if (timer_countdown_timer_ != nullptr) {
         esp_timer_start_periodic(timer_countdown_timer_, 1000000);
     }
@@ -504,8 +509,6 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_margin_left(battery_label_, lvgl_theme->spacing(2), 0);
 
-    CreateTimerCountdownLabel(right_icons, lvgl_theme);
-
     /* Layer 2: Status bar - for center text labels */
     status_bar_ = lv_obj_create(screen);
     lv_obj_set_size(status_bar_, LV_HOR_RES, LV_SIZE_CONTENT);
@@ -564,6 +567,8 @@ void LcdDisplay::SetupUI() {
 
     // We'll create chat messages dynamically in SetChatMessage
     chat_message_label_ = nullptr;
+
+    CreateTimerCountdownLabel(screen, lvgl_theme);
 
     low_battery_popup_ = lv_obj_create(screen);
     lv_obj_set_scrollbar_mode(low_battery_popup_, LV_SCROLLBAR_MODE_OFF);
@@ -1075,8 +1080,6 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_margin_left(battery_label_, lvgl_theme->spacing(2), 0);
 
-    CreateTimerCountdownLabel(right_icons, lvgl_theme);
-
     /* Layer 2: Status bar - for center text labels */
     status_bar_ = lv_obj_create(screen);
     lv_obj_set_size(status_bar_, LV_HOR_RES, LV_SIZE_CONTENT);
@@ -1162,6 +1165,8 @@ void LcdDisplay::SetupUI() {
                                    LV_PART_MAIN);
     lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);  // Hide until there is content
 #endif
+
+    CreateTimerCountdownLabel(screen, lvgl_theme);
 
     low_battery_popup_ = lv_obj_create(screen);
     lv_obj_set_scrollbar_mode(low_battery_popup_, LV_SCROLLBAR_MODE_OFF);
@@ -1390,8 +1395,8 @@ void LcdDisplay::SetTheme(Theme* theme) {
     lv_obj_set_style_text_color(mute_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
     if (timer_countdown_label_ != nullptr) {
-        /* 字体变了，先隐藏，下一轮按新字体重新判断中文/ASCII，避免豆腐块 */
-        lv_obj_set_style_text_font(timer_countdown_label_, text_font, 0);
+        /* 12px 固定字号不变，只跟随主题颜色；缺字时回退 GPIO 文本 */
+        lv_obj_set_style_text_font(timer_countdown_label_, &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(timer_countdown_label_, lvgl_theme->text_color(), 0);
         GpioTimerCountdown::ResetLabel(timer_countdown_label_);
     }
