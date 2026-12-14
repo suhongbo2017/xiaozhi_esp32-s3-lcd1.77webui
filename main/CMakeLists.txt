@@ -312,6 +312,8 @@ set(MAIN_PRIV_REQUIRES_EXTRA "")
 list(APPEND MAIN_PRIV_REQUIRES_EXTRA
     esp_driver_sdmmc
     sdmmc
+    # SD_SPI_PROBE=1 时的 SPI 模式探测（见 boards/esp32s3-lcd-ui/config.h）
+    esp_driver_sdspi
 )
 # 管理网页（HTML/CSS/JS 单独存放，便于维护；运行时直接从 flash 发送）
 set(WEB_UI_FILES

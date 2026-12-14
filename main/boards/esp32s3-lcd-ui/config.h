@@ -87,6 +87,11 @@
 #define SDMMC_D2_GPIO  GPIO_NUM_33
 #define SDMMC_D3_GPIO  GPIO_NUM_34
 
+/* 可选：SDMMC 全部失败后用 SPI 模式探测一次（CS 借用 D3=GPIO34）。
+ * 仅用于区分“SD 协议/时序不对”与“卡没供电/接触不良”，默认关闭。
+ * 开启后 sdspi_host.h 才能被编译；依赖已在 main/CMakeLists.txt 中声明。 */
+#define SD_SPI_PROBE 0
+
 #ifdef CONFIG_LCD_ST7735_128X160
 #define LCD_TYPE_ST7789_SERIAL
 #define DISPLAY_WIDTH   128

@@ -34,6 +34,9 @@
 #include <driver/i2c_master.h>
 #include <driver/sdmmc_host.h>
 #include <driver/spi_common.h>
+#if SD_SPI_PROBE
+#include <driver/sdspi_host.h>
+#endif
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
@@ -207,19 +210,25 @@ private:
         }
     }
 
-    void InitializeSdCard() {
+    /* SD 卡挂载：4-bit → 1-bit → 1-bit@400kHz 逐级回退。
+     * 本板 TF 座若只接了 CLK/CMD/D0，4-bit 初始化会在 CMD1/ACMD41 超时（0x107）；
+     * 高速下走线/上拉不足时也表现为卡不识别，故最后再用 probing 频率试一次。
+     * esp_vfs_fat_sdmmc_mount() 失败时内部会调用 host.deinit() 释放控制器
+     * （IDF vfs_fat_sdmmc.c cleanup → call_host_deinit），因此可以直接重试。 */
+    bool MountSdCardWithSdmmc(const char* mode, int width, int freq_khz) {
         sdmmc_host_t host = SDMMC_HOST_DEFAULT();
         host.slot = SDMMC_HOST_SLOT_0;
-        host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+        host.max_freq_khz = freq_khz;
 
         sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-        slot.width = 4;
+        slot.width = width;
         slot.clk = SDMMC_CLK_GPIO;
         slot.cmd = SDMMC_CMD_GPIO;
         slot.d0 = SDMMC_D0_GPIO;
-        slot.d1 = SDMMC_D1_GPIO;
-        slot.d2 = SDMMC_D2_GPIO;
-        slot.d3 = SDMMC_D3_GPIO;
+        /* 1-bit 模式下未接的数据线必须显式置为 NC，避免驱动去占/拉高悬空脚 */
+        slot.d1 = (width == 1) ? GPIO_NUM_NC : SDMMC_D1_GPIO;
+        slot.d2 = (width == 1) ? GPIO_NUM_NC : SDMMC_D2_GPIO;
+        slot.d3 = (width == 1) ? GPIO_NUM_NC : SDMMC_D3_GPIO;
         slot.cd = SDMMC_SLOT_NO_CD;
         slot.wp = SDMMC_SLOT_NO_WP;
         slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
@@ -230,15 +239,115 @@ private:
             .allocation_unit_size = 16 * 1024,
         };
 
+        ESP_LOGI(TAG, "SD mount attempt: %s @ %d kHz", mode, freq_khz);
         sdmmc_card_t* card = nullptr;
         esp_err_t ret = esp_vfs_fat_sdmmc_mount(SD_CARD_MOUNT_POINT, &host, &slot, &mount_config,
                                                 &card);
         if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "SD card mount failed: %s", esp_err_to_name(ret));
-            return;
+            ESP_LOGW(TAG, "SD mount failed [%s @ %d kHz]: %s (0x%x)", mode, freq_khz,
+                     esp_err_to_name(ret), ret);
+            return false;
         }
         sdmmc_card_print_info(stdout, card);
-        ESP_LOGI(TAG, "SD card mounted at %s", SD_CARD_MOUNT_POINT);
+        ESP_LOGI(TAG, "SD card mounted at %s (%s @ %d kHz)", SD_CARD_MOUNT_POINT, mode, freq_khz);
+        return true;
+    }
+
+    /* 兜底释放：正常失败路径上 mount 已 deinit，只有控制器仍初始化时才真正 deinit，
+     * 避免对同一控制器二次释放（sdmmc_host_deinit 会返回 ESP_ERR_INVALID_STATE）。 */
+    static void ReleaseSdHostIfInitialized() {
+        sdmmc_host_state_t state = {};
+        if (sdmmc_host_get_state(&state) != ESP_OK || !state.host_initialized) {
+            return;
+        }
+        esp_err_t ret = sdmmc_host_deinit();
+        if (ret == ESP_OK) {
+            ESP_LOGI(TAG, "SDMMC host released");
+        } else {
+            ESP_LOGW(TAG, "SDMMC host release failed: %s", esp_err_to_name(ret));
+        }
+    }
+
+#if SD_SPI_PROBE
+    /* 可选探测：同一组引脚改走 SPI（CLK/CMD→MOSI/D0→MISO，CS 借用 D3）。
+     * 仅用于定位问题，失败不影响启动。 */
+    bool ProbeSdCardSpi() {
+        spi_bus_config_t buscfg = {};
+        buscfg.mosi_io_num = SDMMC_CMD_GPIO;
+        buscfg.miso_io_num = SDMMC_D0_GPIO;
+        buscfg.sclk_io_num = SDMMC_CLK_GPIO;
+        buscfg.quadwp_io_num = GPIO_NUM_NC;
+        buscfg.quadhd_io_num = GPIO_NUM_NC;
+        buscfg.max_transfer_sz = 4096;
+        esp_err_t ret = spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "SD SPI probe: spi_bus_initialize failed: %s (0x%x)",
+                     esp_err_to_name(ret), ret);
+            return false;
+        }
+
+        sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+        host.slot = SPI2_HOST;
+        host.max_freq_khz = SDMMC_FREQ_PROBING;
+
+        sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+        slot.host_id = SPI2_HOST;
+        slot.gpio_cs = SDMMC_D3_GPIO;
+        slot.gpio_cd = SDSPI_SLOT_NO_CD;
+        slot.gpio_wp = SDSPI_SLOT_NO_WP;
+
+        const esp_vfs_fat_sdmmc_mount_config_t mount_config = {
+            .format_if_mount_failed = false,
+            .max_files = 5,
+            .allocation_unit_size = 16 * 1024,
+        };
+
+        ESP_LOGI(TAG, "SD SPI probe: CLK=%d MOSI=%d MISO=%d CS=%d @ %d kHz", SDMMC_CLK_GPIO,
+                 SDMMC_CMD_GPIO, SDMMC_D0_GPIO, SDMMC_D3_GPIO, SDMMC_FREQ_PROBING);
+        sdmmc_card_t* card = nullptr;
+        ret = esp_vfs_fat_sdspi_mount(SD_CARD_MOUNT_POINT, &host, &slot, &mount_config, &card);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "SD SPI probe failed: %s (0x%x), 更像供电/接触/接线问题",
+                     esp_err_to_name(ret), ret);
+            spi_bus_free(SPI2_HOST);
+            return false;
+        }
+        sdmmc_card_print_info(stdout, card);
+        ESP_LOGI(TAG, "SD SPI probe OK: 卡在 SPI 模式可用，重点复查 SDMMC 数据线与时序");
+        return true;
+    }
+#endif
+
+    void InitializeSdCard() {
+        ESP_LOGI(TAG, "SD pins: CLK=%d CMD=%d D0=%d D1=%d D2=%d D3=%d (slot0)", SDMMC_CLK_GPIO,
+                 SDMMC_CMD_GPIO, SDMMC_D0_GPIO, SDMMC_D1_GPIO, SDMMC_D2_GPIO, SDMMC_D3_GPIO);
+
+        struct SdAttempt {
+            const char* mode;
+            int width;
+            int freq_khz;
+        };
+        const SdAttempt attempts[] = {
+            {"4-bit", 4, SDMMC_FREQ_DEFAULT},
+            {"1-bit", 1, SDMMC_FREQ_DEFAULT},
+            {"1-bit-probing", 1, SDMMC_FREQ_PROBING},
+        };
+        for (const SdAttempt& attempt : attempts) {
+            if (MountSdCardWithSdmmc(attempt.mode, attempt.width, attempt.freq_khz)) {
+                return;
+            }
+        }
+
+#if SD_SPI_PROBE
+        if (ProbeSdCardSpi()) {
+            return;
+        }
+#else
+        ESP_LOGW(TAG, "SD SPI probe skipped (SD_SPI_PROBE=0)");
+#endif
+
+        ReleaseSdHostIfInitialized();
+        ESP_LOGE(TAG, "SD card unavailable: 优先查卡座接触/3V3 供电/CMD 上拉(~10k)，再看 CLK/CMD/D0 走线");
     }
 
 public:
