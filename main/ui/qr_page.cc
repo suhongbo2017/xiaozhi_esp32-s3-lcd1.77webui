@@ -148,8 +148,9 @@ bool QrPage::Show(Display* display, const std::string& url, int seconds) {
         url_label_ = lv_label_create(root_);
         lv_label_set_text(url_label_, "");
 #if CONFIG_LCD_UI_COMPACT
-        /* 128x160：二维码缩到 100px，URL 用 12px 字体折两行完整显示 */
+        /* 128x160：二维码缩到 96px，URL 用 12px 字体折两行完整显示 */
         lv_obj_set_width(url_label_, w - 6);
+        lv_obj_set_height(url_label_, 30);   /* 两行 15px，第三行裁掉，保证不压二维码 */
         lv_obj_set_style_text_font(url_label_, &lv_font_montserrat_12, 0);
         lv_label_set_long_mode(url_label_, LV_LABEL_LONG_WRAP);
 #else
