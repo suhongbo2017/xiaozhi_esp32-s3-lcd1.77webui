@@ -197,7 +197,7 @@ void GpioTimerCountdown::UpdateAll(const std::vector<PendingGpioTimer>& pending)
 
     bool any_visible = false;
     for (auto& e : g_entries) {
-        const lv_font_t* font = lv_obj_get_style_text_font(e.label, 0);
+        const lv_font_t* font = lv_obj_get_style_text_font(e.label, LV_PART_MAIN);
         std::string text = CountdownText(pending, font);
         if (text.empty()) {
             if (e.visible) {

@@ -20,11 +20,12 @@
 #define TAG "QrPage"
 
 namespace {
-/* 240x320 屏上 200px 的码最好扫；128x160 紧凑版缩到 100px，给两行 URL 留高度 */
+/* 240x320 屏上 200px 的码最好扫；128x160 紧凑版缩到 96px，给两行 URL 留高度 */
 #if CONFIG_LCD_UI_COMPACT
-constexpr int kQrSize = 100;
+constexpr int kQrSize = 96;
 constexpr int kQrTop = 2;
-constexpr int kUrlBottom = 18;
+/* 26px 底边距：两行 12px URL（2×15px）之下再留一行倒计时，互不压住 */
+constexpr int kUrlBottom = 26;
 #else
 constexpr int kQrSize = 200;
 constexpr int kQrTop = 12;
@@ -175,7 +176,7 @@ bool QrPage::Show(Display* display, const std::string& url, int seconds) {
 #if CONFIG_LCD_UI_COMPACT
         /* 底部留白（URL 下方）单独一行，不压二维码/URL */
         countdown_label_ = GpioTimerCountdown::Register(
-            root_, LV_ALIGN_BOTTOM_MID, 0, -2, w - 6, countdown_font, lv_color_hex(0x1B2B3D),
+            root_, LV_ALIGN_BOTTOM_MID, 0, 0, w - 6, countdown_font, lv_color_hex(0x1B2B3D),
             LV_TEXT_ALIGN_CENTER);
 #else
         /* 大屏放在二维码下方的空白处，避开 URL 和底部提示 */
