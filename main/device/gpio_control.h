@@ -21,6 +21,21 @@ struct GpioSwitchConfig {
     bool initial_on = false;
 };
 
+/** 显示层轮询用的挂起定时快照（已按剩余秒数升序） */
+struct PendingGpioTimer {
+    std::string device;
+    int gpio = -1;
+    int seconds_left = 0;
+    std::string target_state;   /* "on" / "off" / "toggle" */
+};
+
+/** 已到点并成功执行的定时，供显示层弹一次通知 */
+struct GpioTimerFired {
+    std::string device;
+    int gpio = -1;
+    bool on = false;            /* 执行后的实际状态 */
+};
+
 class GpioControl {
 public:
     static GpioControl& GetInstance();
@@ -53,6 +68,10 @@ public:
     std::string DescribeTimers() const;
     /** 该开关挂起定时的剩余秒数；无定时返回 0（管理页展示用） */
     int TimerSecondsLeft(const std::string& name) const;
+    /** 所有未到期定时，按剩余秒数升序；线程安全，供显示层 1 秒轮询 */
+    std::vector<PendingGpioTimer> PendingTimers() const;
+    /** 取走已触发定时的通知事件（取走后清空），线程安全 */
+    std::vector<GpioTimerFired> TakeFiredTimerEvents();
     bool SetState(const std::string& name, bool on);
     bool GetState(const std::string& name, bool* on) const;
 

@@ -11,6 +11,8 @@
 
 #define PREVIEW_IMAGE_DURATION_MS 5000
 
+class LvglTheme;
+
 class LcdDisplay : public LvglDisplay {
 protected:
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
@@ -31,10 +33,16 @@ protected:
     lv_obj_t* emoji_box_ = nullptr;
     lv_obj_t* chat_message_label_ = nullptr;
     esp_timer_handle_t preview_timer_ = nullptr;
+    lv_obj_t* timer_countdown_label_ = nullptr;
+    esp_timer_handle_t timer_countdown_timer_ = nullptr;
+    std::atomic<bool> timer_countdown_visible_{false};
+    std::string last_timer_countdown_text_;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
 
     void InitializeLcdThemes();
+    void CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme);
+    void UpdateTimerCountdown();
     virtual bool Lock(int timeout_ms = 0) override;
     virtual void Unlock() override;
 

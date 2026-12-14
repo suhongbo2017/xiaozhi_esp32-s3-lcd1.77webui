@@ -52,6 +52,9 @@ bool g_tools_registered = false;
 std::mutex g_timer_mutex;   /* 串行化定时器的安排/取消；回调里绝不获取 */
 TimerSlot g_timers[kMaxTimers];
 bool g_timers_ready = false;
+/* 已触发事件队列（g_mutex 保护）；显示层每次轮询取走 */
+std::vector<GpioTimerFired> g_fired_events;
+constexpr size_t kMaxFiredEvents = 16;
 
 /** 通用危险脚（闪存 / USB / 串口 / 启动脚），与具体板型无关 */
 struct FixedPin {
@@ -381,6 +384,14 @@ void TimerFired(void* arg) {
         ESP_LOGW(TAG, "[GPIO] timer apply failed device=%s: %s", device.c_str(), msg.c_str());
     } else {
         ESP_LOGI(TAG, "[GPIO] timer applied device=%s: %s", device.c_str(), msg.c_str());
+        bool on = false;
+        if (GpioControl::GetInstance().GetState(device, &on)) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_fired_events.push_back({device, gpio, on});
+            if (g_fired_events.size() > kMaxFiredEvents) {
+                g_fired_events.erase(g_fired_events.begin());
+            }
+        }
     }
 }
 
@@ -618,6 +629,7 @@ void GpioControl::Initialize() {
         g_devices.clear();
     }
     g_states.assign(g_devices.size(), false);
+    g_fired_events.clear();
     ConfigurePins();
     g_ready = true;
     if (!g_devices.empty()) {
@@ -686,6 +698,7 @@ bool GpioControl::Save(const std::vector<GpioSwitchConfig>& devices, std::string
         }
         g_devices = devices;
         g_states.assign(g_devices.size(), false);
+        g_fired_events.clear();
         ConfigurePins();
         g_ready = true;
         Settings("gpio", true).SetString("config", SerializeConfig(g_devices));
@@ -815,6 +828,38 @@ int GpioControl::TimerSecondsLeft(const std::string& name) const {
         }
     }
     return 0;
+}
+
+std::vector<PendingGpioTimer> GpioControl::PendingTimers() const {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    std::vector<PendingGpioTimer> pending;
+    const int64_t now = esp_timer_get_time();
+    for (int i = 0; i < kMaxTimers; i++) {
+        if (!g_timers[i].active) {
+            continue;
+        }
+        const int left = RemainingSeconds(g_timers[i].due_us, now);
+        if (left <= 0) {
+            continue;
+        }
+        pending.push_back({g_timers[i].device, g_timers[i].gpio, left,
+                           StateName(g_timers[i].mode)});
+    }
+    std::sort(pending.begin(), pending.end(),
+              [](const PendingGpioTimer& a, const PendingGpioTimer& b) {
+                  if (a.seconds_left != b.seconds_left) {
+                      return a.seconds_left < b.seconds_left;
+                  }
+                  return a.device < b.device;
+              });
+    return pending;
+}
+
+std::vector<GpioTimerFired> GpioControl::TakeFiredTimerEvents() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    std::vector<GpioTimerFired> events;
+    events.swap(g_fired_events);
+    return events;
 }
 
 std::string GpioControl::DescribeTimers() const {

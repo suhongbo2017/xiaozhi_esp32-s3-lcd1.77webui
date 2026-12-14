@@ -1,5 +1,6 @@
 #include "lcd_display.h"
 #include "assets/lang_config.h"
+#include "device/gpio_control.h"
 #include "gif/lvgl_gif.h"
 #include "lvgl_theme.h"
 #include "settings.h"
@@ -19,6 +20,105 @@
 #include "board.h"
 
 #define TAG "LcdDisplay"
+
+namespace {
+
+/* 只做字体覆盖检查：缺字就退回 ASCII，绝不让 LVGL 画出豆腐块 */
+bool DecodeUtf8(const std::string& text, size_t* index, uint32_t* codepoint) {
+    const unsigned char c = static_cast<unsigned char>(text[*index]);
+    if (c < 0x80) {
+        *codepoint = c;
+        (*index)++;
+        return true;
+    }
+    int len = 0;
+    uint32_t value = 0;
+    if ((c & 0xE0) == 0xC0) {
+        len = 2;
+        value = c & 0x1F;
+    } else if ((c & 0xF0) == 0xE0) {
+        len = 3;
+        value = c & 0x0F;
+    } else if ((c & 0xF8) == 0xF0) {
+        len = 4;
+        value = c & 0x07;
+    } else {
+        return false;
+    }
+    if (*index + static_cast<size_t>(len) > text.size()) {
+        return false;
+    }
+    for (int i = 1; i < len; i++) {
+        const unsigned char cc = static_cast<unsigned char>(text[*index + i]);
+        if ((cc & 0xC0) != 0x80) {
+            return false;
+        }
+        value = (value << 6) | (cc & 0x3F);
+    }
+    *codepoint = value;
+    *index += static_cast<size_t>(len);
+    return true;
+}
+
+bool FontHasText(const lv_font_t* font, const std::string& text) {
+    if (font == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; i < text.size();) {
+        uint32_t cp = 0;
+        if (!DecodeUtf8(text, &i, &cp)) {
+            return false;
+        }
+        if (cp == ' ') {
+            continue;
+        }
+        lv_font_glyph_dsc_t dsc = {};
+        if (!lv_font_get_glyph_dsc(font, &dsc, cp, 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string CountdownText(const std::vector<PendingGpioTimer>& pending, const lv_font_t* font) {
+    if (pending.empty() || font == nullptr) {
+        return "";
+    }
+    const PendingGpioTimer& first = pending.front();
+    const std::string base_tail = " " + std::to_string(first.seconds_left) + "s";
+    const std::string extra =
+        pending.size() > 1 ? " +" + std::to_string(pending.size() - 1) : std::string();
+    const std::string gpio_name = "GPIO" + std::to_string(first.gpio);
+
+    /* 依次尝试：中文名+完整后缀 → GPIO+完整后缀 → 去掉 +N 的两版。
+     * 任何候选只要缺字就换下一个，最后仍不可用则不显示，绝不画方块。 */
+    const std::string candidates[] = {
+        first.device + base_tail + extra,
+        gpio_name + base_tail + extra,
+        first.device + base_tail,
+        gpio_name + base_tail,
+    };
+    for (const auto& text : candidates) {
+        if (FontHasText(font, text)) {
+            return text;
+        }
+    }
+    return "";
+}
+
+std::string FiredNotification(const GpioTimerFired& event, const lv_font_t* font) {
+    if (font == nullptr) {
+        return "";
+    }
+    std::string text = event.device + (event.on ? " 已打开" : " 已关闭");
+    if (FontHasText(font, text)) {
+        return text;
+    }
+    text = "GPIO" + std::to_string(event.gpio) + (event.on ? " ON" : " OFF");
+    return FontHasText(font, text) ? text : std::string();
+}
+
+}  // namespace
 
 LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
@@ -97,6 +197,21 @@ LcdDisplay::LcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_
         .skip_unhandled_events = false,
     };
     esp_timer_create(&preview_timer_args, &preview_timer_);
+
+    /* 定时开关倒计时：1 秒轮询，无定时时只做一次判空、不碰 LVGL */
+    esp_timer_create_args_t countdown_timer_args = {
+        .callback =
+            [](void* arg) {
+                LcdDisplay* display = static_cast<LcdDisplay*>(arg);
+                display->UpdateTimerCountdown();
+            },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "gpio_countdown",
+        .skip_unhandled_events = true,
+    };
+    esp_timer_create(&countdown_timer_args, &timer_countdown_timer_);
+    /* 定时器只创建不启动：LVGL port 与 SetupUI 尚未就绪，等标签建好再开 */
 }
 
 SpiLcdDisplay::SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
@@ -305,6 +420,11 @@ LcdDisplay::~LcdDisplay() {
         esp_timer_stop(preview_timer_);
         esp_timer_delete(preview_timer_);
     }
+    if (timer_countdown_timer_ != nullptr) {
+        esp_timer_stop(timer_countdown_timer_);
+        esp_timer_delete(timer_countdown_timer_);
+        timer_countdown_timer_ = nullptr;
+    }
 
     if (preview_image_ != nullptr) {
         lv_obj_del(preview_image_);
@@ -354,6 +474,85 @@ LcdDisplay::~LcdDisplay() {
 bool LcdDisplay::Lock(int timeout_ms) { return lvgl_port_lock(timeout_ms); }
 
 void LcdDisplay::Unlock() { lvgl_port_unlock(); }
+
+void LcdDisplay::CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme) {
+    if (parent == nullptr || theme == nullptr || theme->text_font() == nullptr) {
+        return;
+    }
+    timer_countdown_label_ = lv_label_create(parent);
+    lv_obj_set_style_text_font(timer_countdown_label_, theme->text_font()->font(), 0);
+    lv_obj_set_style_text_color(timer_countdown_label_, theme->text_color(), 0);
+    lv_obj_set_style_text_align(timer_countdown_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_width(timer_countdown_label_, 0);
+    lv_label_set_long_mode(timer_countdown_label_, LV_LABEL_LONG_DOT);
+    lv_label_set_text(timer_countdown_label_, "");
+    lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
+    timer_countdown_visible_ = false;
+    last_timer_countdown_text_.clear();
+    if (timer_countdown_timer_ != nullptr) {
+        esp_timer_start_periodic(timer_countdown_timer_, 1000000);
+    }
+}
+
+void LcdDisplay::UpdateTimerCountdown() {
+    {
+        DisplayLockGuard lock(this);
+        if (timer_countdown_label_ == nullptr) {
+            return;
+        }
+    }
+
+    auto pending = GpioControl::GetInstance().PendingTimers();
+    auto fired = GpioControl::GetInstance().TakeFiredTimerEvents();
+
+    /* 无定时且标签已隐藏：不取显示锁、不碰任何 LVGL 对象 */
+    if (pending.empty() && fired.empty() && !timer_countdown_visible_) {
+        return;
+    }
+
+    std::vector<std::string> notifications;
+    {
+        DisplayLockGuard lock(this);
+        if (timer_countdown_label_ == nullptr) {
+            return;
+        }
+        auto* theme = static_cast<LvglTheme*>(current_theme_);
+        const lv_font_t* font =
+            (theme != nullptr && theme->text_font() != nullptr) ? theme->text_font()->font() : nullptr;
+
+        for (const auto& event : fired) {
+            std::string msg = FiredNotification(event, font);
+            if (!msg.empty()) {
+                notifications.push_back(msg);
+            }
+        }
+
+        std::string text = CountdownText(pending, font);
+        if (text.empty()) {
+            if (timer_countdown_visible_) {
+                lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_width(timer_countdown_label_, 0);
+                timer_countdown_visible_ = false;
+                last_timer_countdown_text_.clear();
+            }
+        } else {
+            if (!timer_countdown_visible_) {
+                lv_obj_set_width(timer_countdown_label_, width_ / 2);
+                lv_obj_remove_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
+                timer_countdown_visible_ = true;
+            }
+            if (text != last_timer_countdown_text_) {
+                lv_label_set_text(timer_countdown_label_, text.c_str());
+                last_timer_countdown_text_ = text;
+            }
+        }
+    }
+
+    /* ShowNotification 自己会加显示锁，不能在上面持锁时调用 */
+    for (const auto& msg : notifications) {
+        ShowNotification(msg, 2000);
+    }
+}
 
 #if CONFIG_USE_WECHAT_MESSAGE_STYLE
 void LcdDisplay::SetupUI() {
@@ -430,6 +629,8 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_font(battery_label_, icon_font, 0);
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_margin_left(battery_label_, lvgl_theme->spacing(2), 0);
+
+    CreateTimerCountdownLabel(right_icons, lvgl_theme);
 
     /* Layer 2: Status bar - for center text labels */
     status_bar_ = lv_obj_create(screen);
@@ -1000,6 +1201,8 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_margin_left(battery_label_, lvgl_theme->spacing(2), 0);
 
+    CreateTimerCountdownLabel(right_icons, lvgl_theme);
+
     /* Layer 2: Status bar - for center text labels */
     status_bar_ = lv_obj_create(screen);
     lv_obj_set_size(status_bar_, LV_HOR_RES, LV_SIZE_CONTENT);
@@ -1312,6 +1515,15 @@ void LcdDisplay::SetTheme(Theme* theme) {
     lv_obj_set_style_text_color(notification_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_text_color(mute_label_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_text_color(battery_label_, lvgl_theme->text_color(), 0);
+    if (timer_countdown_label_ != nullptr) {
+        /* 字体变了，先隐藏，下一轮按新字体重新判断中文/ASCII，避免豆腐块 */
+        lv_obj_set_style_text_font(timer_countdown_label_, text_font, 0);
+        lv_obj_set_style_text_color(timer_countdown_label_, lvgl_theme->text_color(), 0);
+        lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_width(timer_countdown_label_, 0);
+        timer_countdown_visible_ = false;
+        last_timer_countdown_text_.clear();
+    }
     if (emoji_label_ != nullptr) {
         lv_obj_set_style_text_color(emoji_label_, lvgl_theme->text_color(), 0);
     }
