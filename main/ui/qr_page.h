@@ -43,6 +43,7 @@ private:
     lv_obj_t* root_ = nullptr;
     lv_obj_t* qr_ = nullptr;
     lv_obj_t* url_label_ = nullptr;
+    lv_obj_t* countdown_label_ = nullptr;
 #endif
 };
 

@@ -23,6 +23,7 @@ void StandbyPage::SetBackground(const lv_image_dsc_t*) {}
 
 #include <cstdio>
 
+#include "gpio_timer_countdown.h"
 #include "lvgl_theme.h"
 
 namespace {
@@ -210,12 +211,19 @@ void StandbyPage::CreateIfNeeded() {
     lv_obj_set_style_text_align(hint_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(hint_label_, 0, h - kHintBottom);
     lv_label_set_text(hint_label_, kCompact ? "说“你好小智”" : "说“你好小智”开始对话");
+
+    /* 倒计时占用底部提示行的位置；有定时时隐藏提示，无定时时恢复 */
+    countdown_label_ = GpioTimerCountdown::Register(root_, LV_ALIGN_TOP_LEFT, 0, h - kHintBottom, w,
+                                                   TextFont(display_), kAccent,
+                                                   LV_TEXT_ALIGN_CENTER, hint_label_);
 }
 
 void StandbyPage::Destroy() {
     shown_ = false;
     bg_image_ = nullptr;
     bg_dim_ = nullptr;
+    GpioTimerCountdown::Unregister(countdown_label_);
+    countdown_label_ = nullptr;
     if (root_ != nullptr) {
         lv_obj_delete(root_);
         root_ = nullptr;

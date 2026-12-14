@@ -60,6 +60,7 @@ private:
     lv_obj_t* lyric_next2_ = nullptr;
     lv_obj_t* bar_ = nullptr;
     lv_obj_t* time_label_ = nullptr;
+    lv_obj_t* countdown_label_ = nullptr;
 #endif
 };
 

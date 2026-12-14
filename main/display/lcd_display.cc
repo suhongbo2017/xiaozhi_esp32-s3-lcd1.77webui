@@ -2,6 +2,7 @@
 #include "assets/lang_config.h"
 #include "device/gpio_control.h"
 #include "gif/lvgl_gif.h"
+#include "gpio_timer_countdown.h"
 #include "lvgl_theme.h"
 #include "settings.h"
 #include "ui/user_image.h"
@@ -20,105 +21,6 @@
 #include "board.h"
 
 #define TAG "LcdDisplay"
-
-namespace {
-
-/* 只做字体覆盖检查：缺字就退回 ASCII，绝不让 LVGL 画出豆腐块 */
-bool DecodeUtf8(const std::string& text, size_t* index, uint32_t* codepoint) {
-    const unsigned char c = static_cast<unsigned char>(text[*index]);
-    if (c < 0x80) {
-        *codepoint = c;
-        (*index)++;
-        return true;
-    }
-    int len = 0;
-    uint32_t value = 0;
-    if ((c & 0xE0) == 0xC0) {
-        len = 2;
-        value = c & 0x1F;
-    } else if ((c & 0xF0) == 0xE0) {
-        len = 3;
-        value = c & 0x0F;
-    } else if ((c & 0xF8) == 0xF0) {
-        len = 4;
-        value = c & 0x07;
-    } else {
-        return false;
-    }
-    if (*index + static_cast<size_t>(len) > text.size()) {
-        return false;
-    }
-    for (int i = 1; i < len; i++) {
-        const unsigned char cc = static_cast<unsigned char>(text[*index + i]);
-        if ((cc & 0xC0) != 0x80) {
-            return false;
-        }
-        value = (value << 6) | (cc & 0x3F);
-    }
-    *codepoint = value;
-    *index += static_cast<size_t>(len);
-    return true;
-}
-
-bool FontHasText(const lv_font_t* font, const std::string& text) {
-    if (font == nullptr) {
-        return false;
-    }
-    for (size_t i = 0; i < text.size();) {
-        uint32_t cp = 0;
-        if (!DecodeUtf8(text, &i, &cp)) {
-            return false;
-        }
-        if (cp == ' ') {
-            continue;
-        }
-        lv_font_glyph_dsc_t dsc = {};
-        if (!lv_font_get_glyph_dsc(font, &dsc, cp, 0)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::string CountdownText(const std::vector<PendingGpioTimer>& pending, const lv_font_t* font) {
-    if (pending.empty() || font == nullptr) {
-        return "";
-    }
-    const PendingGpioTimer& first = pending.front();
-    const std::string base_tail = " " + std::to_string(first.seconds_left) + "s";
-    const std::string extra =
-        pending.size() > 1 ? " +" + std::to_string(pending.size() - 1) : std::string();
-    const std::string gpio_name = "GPIO" + std::to_string(first.gpio);
-
-    /* 依次尝试：中文名+完整后缀 → GPIO+完整后缀 → 去掉 +N 的两版。
-     * 任何候选只要缺字就换下一个，最后仍不可用则不显示，绝不画方块。 */
-    const std::string candidates[] = {
-        first.device + base_tail + extra,
-        gpio_name + base_tail + extra,
-        first.device + base_tail,
-        gpio_name + base_tail,
-    };
-    for (const auto& text : candidates) {
-        if (FontHasText(font, text)) {
-            return text;
-        }
-    }
-    return "";
-}
-
-std::string FiredNotification(const GpioTimerFired& event, const lv_font_t* font) {
-    if (font == nullptr) {
-        return "";
-    }
-    std::string text = event.device + (event.on ? " 已打开" : " 已关闭");
-    if (FontHasText(font, text)) {
-        return text;
-    }
-    text = "GPIO" + std::to_string(event.gpio) + (event.on ? " ON" : " OFF");
-    return FontHasText(font, text) ? text : std::string();
-}
-
-}  // namespace
 
 LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
@@ -414,6 +316,8 @@ LcdDisplay::~LcdDisplay() {
         esp_timer_delete(timer_countdown_timer_);
         timer_countdown_timer_ = nullptr;
     }
+    GpioTimerCountdown::Unregister(timer_countdown_label_);
+    timer_countdown_label_ = nullptr;
 
     SetPreviewImage(nullptr);
 
@@ -481,16 +385,10 @@ void LcdDisplay::CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme) {
     if (parent == nullptr || theme == nullptr || theme->text_font() == nullptr) {
         return;
     }
-    timer_countdown_label_ = lv_label_create(parent);
-    lv_obj_set_style_text_font(timer_countdown_label_, theme->text_font()->font(), 0);
-    lv_obj_set_style_text_color(timer_countdown_label_, theme->text_color(), 0);
-    lv_obj_set_style_text_align(timer_countdown_label_, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(timer_countdown_label_, 0);
-    lv_label_set_long_mode(timer_countdown_label_, LV_LABEL_LONG_DOT);
-    lv_label_set_text(timer_countdown_label_, "");
-    lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
-    timer_countdown_visible_ = false;
-    last_timer_countdown_text_.clear();
+    timer_countdown_label_ =
+        GpioTimerCountdown::Register(parent, LV_ALIGN_DEFAULT, 0, 0, width_ / 2,
+                                     theme->text_font()->font(), theme->text_color(),
+                                     LV_TEXT_ALIGN_RIGHT);
     if (timer_countdown_timer_ != nullptr) {
         esp_timer_start_periodic(timer_countdown_timer_, 1000000);
     }
@@ -500,45 +398,23 @@ void LcdDisplay::UpdateTimerCountdown() {
     auto pending = GpioControl::GetInstance().PendingTimers();
     auto fired = GpioControl::GetInstance().TakeFiredTimerEvents();
 
-    /* 无定时且标签已隐藏：不取显示锁、不碰任何 LVGL 对象 */
-    if (pending.empty() && fired.empty() && !timer_countdown_visible_) {
+    /* 无定时、无事件、所有页面标签都隐藏：不取显示锁、不碰 LVGL */
+    if (pending.empty() && fired.empty() && !GpioTimerCountdown::HasVisible()) {
         return;
     }
 
     std::vector<std::string> notifications;
     {
         DisplayLockGuard lock(this);
-        if (timer_countdown_label_ == nullptr) {
-            return;
-        }
+        GpioTimerCountdown::UpdateAll(pending);
+
         auto* theme = static_cast<LvglTheme*>(current_theme_);
         const lv_font_t* font =
             (theme != nullptr && theme->text_font() != nullptr) ? theme->text_font()->font() : nullptr;
-
         for (const auto& event : fired) {
-            std::string msg = FiredNotification(event, font);
+            std::string msg = GpioTimerCountdown::FormatFiredNotification(event, font);
             if (!msg.empty()) {
                 notifications.push_back(msg);
-            }
-        }
-
-        std::string text = CountdownText(pending, font);
-        if (text.empty()) {
-            if (timer_countdown_visible_) {
-                lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_set_width(timer_countdown_label_, 0);
-                timer_countdown_visible_ = false;
-                last_timer_countdown_text_.clear();
-            }
-        } else {
-            if (!timer_countdown_visible_) {
-                lv_obj_set_width(timer_countdown_label_, width_ / 2);
-                lv_obj_remove_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
-                timer_countdown_visible_ = true;
-            }
-            if (text != last_timer_countdown_text_) {
-                lv_label_set_text(timer_countdown_label_, text.c_str());
-                last_timer_countdown_text_ = text;
             }
         }
     }
@@ -1514,10 +1390,7 @@ void LcdDisplay::SetTheme(Theme* theme) {
         /* 字体变了，先隐藏，下一轮按新字体重新判断中文/ASCII，避免豆腐块 */
         lv_obj_set_style_text_font(timer_countdown_label_, text_font, 0);
         lv_obj_set_style_text_color(timer_countdown_label_, lvgl_theme->text_color(), 0);
-        lv_obj_add_flag(timer_countdown_label_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_width(timer_countdown_label_, 0);
-        timer_countdown_visible_ = false;
-        last_timer_countdown_text_.clear();
+        GpioTimerCountdown::ResetLabel(timer_countdown_label_);
     }
     if (emoji_label_ != nullptr) {
         lv_obj_set_style_text_color(emoji_label_, lvgl_theme->text_color(), 0);

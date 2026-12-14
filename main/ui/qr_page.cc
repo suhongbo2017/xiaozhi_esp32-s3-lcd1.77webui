@@ -4,6 +4,11 @@
 #include "mcp_server.h"
 #include "qrcodegen.h"   /* 复制自 esp_emote_gfx（MIT），符号由该组件提供 */
 
+#ifdef HAVE_LVGL
+#include "gpio_timer_countdown.h"
+#include "lvgl_theme.h"
+#endif
+
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -15,9 +20,9 @@
 #define TAG "QrPage"
 
 namespace {
-/* 240x320 屏上 200px 的码最好扫；128x160 紧凑版缩到 112px，保证整码可见 */
+/* 240x320 屏上 200px 的码最好扫；128x160 紧凑版缩到 100px，给两行 URL 留高度 */
 #if CONFIG_LCD_UI_COMPACT
-constexpr int kQrSize = 112;
+constexpr int kQrSize = 100;
 constexpr int kQrTop = 2;
 constexpr int kUrlBottom = 18;
 #else
@@ -142,18 +147,16 @@ bool QrPage::Show(Display* display, const std::string& url, int seconds) {
         url_label_ = lv_label_create(root_);
         lv_label_set_text(url_label_, "");
 #if CONFIG_LCD_UI_COMPACT
-        lv_obj_set_width(url_label_, w - 8);
+        /* 128x160：二维码缩到 100px，URL 用 12px 字体折两行完整显示 */
+        lv_obj_set_width(url_label_, w - 6);
+        lv_obj_set_style_text_font(url_label_, &lv_font_montserrat_12, 0);
+        lv_label_set_long_mode(url_label_, LV_LABEL_LONG_WRAP);
 #else
         lv_obj_set_width(url_label_, w - 16);
+        lv_label_set_long_mode(url_label_, LV_LABEL_LONG_WRAP);
 #endif
         lv_obj_set_style_text_align(url_label_, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_color(url_label_, lv_color_hex(0x1B2B3D), 0);
-#if CONFIG_LCD_UI_COMPACT
-        /* 128px 宽放不下两行 URL，单行裁切，避免压住二维码 */
-        lv_label_set_long_mode(url_label_, LV_LABEL_LONG_CLIP);
-#else
-        lv_label_set_long_mode(url_label_, LV_LABEL_LONG_WRAP);
-#endif
         lv_obj_align(url_label_, LV_ALIGN_BOTTOM_MID, 0, -kUrlBottom);
 
 #if !CONFIG_LCD_UI_COMPACT
@@ -161,6 +164,24 @@ bool QrPage::Show(Display* display, const std::string& url, int seconds) {
         lv_label_set_text(tip, "手机扫一扫打开设置页");
         lv_obj_set_style_text_color(tip, lv_color_hex(0x5C7490), 0);
         lv_obj_align(tip, LV_ALIGN_BOTTOM_MID, 0, -10);
+#endif
+
+        const lv_font_t* countdown_font = nullptr;
+        if (auto* theme = dynamic_cast<LvglTheme*>(display->GetTheme())) {
+            if (theme->text_font() != nullptr) {
+                countdown_font = theme->text_font()->font();
+            }
+        }
+#if CONFIG_LCD_UI_COMPACT
+        /* 底部留白（URL 下方）单独一行，不压二维码/URL */
+        countdown_label_ = GpioTimerCountdown::Register(
+            root_, LV_ALIGN_BOTTOM_MID, 0, -2, w - 6, countdown_font, lv_color_hex(0x1B2B3D),
+            LV_TEXT_ALIGN_CENTER);
+#else
+        /* 大屏放在二维码下方的空白处，避开 URL 和底部提示 */
+        countdown_label_ = GpioTimerCountdown::Register(
+            root_, LV_ALIGN_TOP_MID, 0, kQrTop + kQrSize + 6, w - 16, countdown_font,
+            lv_color_hex(0x1B2B3D), LV_TEXT_ALIGN_CENTER);
 #endif
     }
 

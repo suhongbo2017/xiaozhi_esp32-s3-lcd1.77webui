@@ -6,7 +6,6 @@
 
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
-#include <atomic>
 #include <memory>
 
 #define PREVIEW_IMAGE_DURATION_MS 5000
@@ -35,8 +34,6 @@ protected:
     esp_timer_handle_t preview_timer_ = nullptr;
     lv_obj_t* timer_countdown_label_ = nullptr;
     esp_timer_handle_t timer_countdown_timer_ = nullptr;
-    std::atomic<bool> timer_countdown_visible_{false};
-    std::string last_timer_countdown_text_;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
 

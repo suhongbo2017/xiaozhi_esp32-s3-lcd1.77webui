@@ -28,6 +28,7 @@ void MusicPage::Hide() {}
 
 #include <cstdio>
 
+#include "gpio_timer_countdown.h"
 #include "lvgl_theme.h"
 
 namespace {
@@ -211,10 +212,17 @@ void MusicPage::CreateIfNeeded() {
     lv_label_set_text(time_label_, "00:00 / 00:00");
     lv_obj_align(time_label_, LV_ALIGN_BOTTOM_MID, 0, -20);
 
+    /* 底部最下一行留给 GPIO 定时倒计时，不压进度/时间 */
+    countdown_label_ = GpioTimerCountdown::Register(
+        root_, LV_ALIGN_BOTTOM_MID, 0, -2, w - 2 * kPad, font, lv_color_hex(kAccent),
+        LV_TEXT_ALIGN_CENTER);
+
     ESP_LOGI(TAG, "music page created (%dx%d, 5-line lyrics)", w, h);
 }
 
 void MusicPage::Destroy() {
+    GpioTimerCountdown::Unregister(countdown_label_);
+    countdown_label_ = nullptr;
     if (root_ != nullptr) {
         lv_obj_delete(root_);
         root_ = nullptr;
