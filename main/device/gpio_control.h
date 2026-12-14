@@ -12,6 +12,7 @@
  * - 引脚安全：板子自用脚 + flash/USB/UART 等一律拒绝（含冲突提示）
  * - 语音控制：注册 MCP 工具 self.gpio.list / self.gpio.set，大模型可直接调用
  * - 定时控制：self.gpio.set 的 delay_seconds 秒后自动执行；可查/取消挂起的定时
+ * - 覆盖已有定时需 confirm=true，否则只返回确认话术、旧定时保持有效
  */
 struct GpioSwitchConfig {
     std::string name;
@@ -37,10 +38,12 @@ public:
     bool SetByState(const std::string& name_or_index, const std::string& state, std::string* message);
     /**
      * 带延时控制：delay_seconds > 0 时用一次性 esp_timer 安排，立即返回；
-     * 同一开关已有定时会被替换。delay_seconds <= 0 等同 SetByState。
+     * delay_seconds <= 0 等同 SetByState。
+     * 同一开关已有未到期定时时：confirm=false 不替换，message 返回确认话术；
+     * confirm=true 才取消旧定时并挂新定时。
      */
     bool SetByStateDelayed(const std::string& name_or_index, const std::string& state,
-                           int delay_seconds, std::string* message);
+                           int delay_seconds, bool confirm, std::string* message);
     /** 取消该开关挂起的定时；message 说明取到与否 */
     bool CancelTimer(const std::string& name_or_index, std::string* message);
     /** 当前挂起的定时（开关名、目标状态、剩余秒数），给大模型看的 */

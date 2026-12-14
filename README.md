@@ -167,18 +167,31 @@ OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音
 
 | 工具 | 参数 | 说明 |
 | --- | --- | --- |
-| `self.gpio.set` | `device`, `state`, `delay_seconds`（可选） | `state` 为 `on`/`off`/`toggle`；`delay_seconds` 缺省 0 表示立即执行，大于 0 表示安排定时并立即返回 |
+| `self.gpio.set` | `device`, `state`, `delay_seconds`（可选）, `confirm`（可选，默认 false） | `state` 为 `on`/`off`/`toggle`；`delay_seconds` 缺省 0 表示立即执行，大于 0 表示安排定时并立即返回；已有定时时只有 `confirm=true` 才覆盖 |
 | `self.gpio.timer.list` | 无 | 列出挂起的定时：开关名、目标状态、剩余秒数 |
 | `self.gpio.timer.cancel` | `device`（或 `id`） | 取消该开关的定时，不影响开关当前状态 |
 | `self.gpio.list` | 无 | 开关状态；已设定时的会显示“（定时：28 秒后关）” |
 
 规则：
 
-- 同一开关已有未到期的定时时，新的定时会替换旧的，回复里会说明原定时间。
+- **覆盖已有定时必须先确认**：该开关已有未到期的定时时，默认调用不会取消/替换旧定时，
+  而是返回一句确认话术（含旧定时剩余秒数）。模型必须把这句话转述给用户并等待明确同意，
+  之后带 `confirm=true` 再调用才会替换；新回复形如“已替换：「台灯」原 15 秒后关闭 → 新 30 秒后打开”。
+- `self.gpio.timer.cancel` 是显式取消意图，不需要 `confirm`。
 - 每个开关只保留一条定时，设备端最多 8 条；设备重启后定时自然消失，**不影响 NVS 里的开关配置**。
-- 定时到点后会重新读取开关当前状态再执行（`toggle` 为翻转当时状态）。
+- 定时到点后按当时配置执行（`toggle` 为翻转当时状态）。
 
-验证：对设备说“30 秒后关掉台灯”，管理页日志接口应依次出现
+覆盖确认的对话示例：
+
+```text
+用户：30 秒后关掉台灯
+小智：台灯已有定时：15 秒后关闭。要改成 30 秒后关闭吗？需要用户确认后才能替换。
+用户：好，改吧
+（模型带 confirm=true 再次调用 self.gpio.set）
+小智：已替换：「台灯」原 15 秒后关闭 → 新 30 秒后关闭。
+```
+
+验证：该开关当前没有定时时，对设备说“30 秒后关掉台灯”，管理页日志接口应依次出现
 `[GPIO] timer scheduled device=台灯 state=off in=30s` 和约 30 秒后的
 `[GPIO] timer fired device=台灯 state=off`：
 
@@ -188,6 +201,11 @@ curl "http://<设备IP>/api/log?n=200" | grep "\[GPIO\] timer"
 
 定时挂起期间再次唤醒小智说“台灯现在是什么状态”或直接问“还有哪些定时”，
 `self.gpio.list` / `self.gpio.timer.list` 会返回剩余秒数；到点后开关状态应改变。
+
+覆盖确认可这样验证：先安排一个 60 秒的定时，再要求改成 30 秒但不确认。日志应出现
+`[GPIO] timer replace needs confirm`，且 `self.gpio.timer.list` 仍是原来的 60 秒定时；
+用户明确同意后模型带 `confirm=true` 再调用，日志才出现 `[GPIO] timer canceled ... (replaced)`
+和新的 `[GPIO] timer scheduled ...`。
 
 ## 已知问题与限制
 

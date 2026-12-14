@@ -384,7 +384,7 @@ void TimerFired(void* arg) {
     }
 }
 
-bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seconds,
+bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seconds, bool confirm,
                    std::string* message) {
     std::lock_guard<std::mutex> timer_lock(g_timer_mutex);
     if (!EnsureTimersReady()) {
@@ -412,7 +412,23 @@ bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seco
                 old_slot = i;
             }
         }
-        /* 同一开关已有定时 → 覆盖；先找好新槽位，避免取消旧定时后无处安置 */
+        /* 已有未到期定时且未确认：保持旧定时不动，返回需要转述给用户的确认话术 */
+        if (old_slot >= 0 && !confirm) {
+            const std::string old_state =
+                PendingText(g_timers[old_slot].mode, g_timers[old_slot].due_us, now);
+            char buf[320];
+            snprintf(buf, sizeof(buf),
+                     "「%s」已有定时：%s。要改成 %d 秒后%s吗？"
+                     "需要用户确认后才能替换；确认后带 confirm=true 再调用。",
+                     device.c_str(), old_state.c_str(), delay_seconds, TargetVerb(mode));
+            if (message != nullptr) {
+                *message = buf;
+            }
+            ESP_LOGI(TAG, "[GPIO] timer replace needs confirm device=%s (old %s)", device.c_str(),
+                     old_state.c_str());
+            return false;
+        }
+        /* 已确认替换 → 先找好新槽位，避免取消旧定时后无处安置 */
         for (int i = 0; i < kMaxTimers; i++) {
             if (!g_timers[i].active && now >= g_timers[i].reusable_at_us) {
                 slot = i;
@@ -464,10 +480,10 @@ bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seco
         return false;
     }
 
-    char buf[256];
+    char buf[320];
     if (old_handle != nullptr) {
-        snprintf(buf, sizeof(buf), "已替换定时：%d 秒后%s「%s」（原定 %s）", delay_seconds,
-                 TargetVerb(mode), device.c_str(), old_text.c_str());
+        snprintf(buf, sizeof(buf), "已替换：「%s」原 %s → 新 %d 秒后%s", device.c_str(),
+                 old_text.c_str(), delay_seconds, TargetVerb(mode));
     } else {
         snprintf(buf, sizeof(buf), "已安排：%d 秒后%s「%s」", delay_seconds, TargetVerb(mode),
                  device.c_str());
@@ -674,11 +690,11 @@ bool GpioControl::Save(const std::vector<GpioSwitchConfig>& devices, std::string
 }
 
 bool GpioControl::SetByState(const std::string& key, const std::string& state, std::string* message) {
-    return SetByStateDelayed(key, state, 0, message);
+    return SetByStateDelayed(key, state, 0, false, message);
 }
 
 bool GpioControl::SetByStateDelayed(const std::string& key, const std::string& state,
-                                    int delay_seconds, std::string* message) {
+                                    int delay_seconds, bool confirm, std::string* message) {
     int mode = kTimerOn;
     if (!ParseMode(state, &mode)) {
         if (message) {
@@ -716,7 +732,7 @@ bool GpioControl::SetByStateDelayed(const std::string& key, const std::string& s
         }
     }
 
-    return ScheduleTimer(device, gpio, mode, delay_seconds, message);
+    return ScheduleTimer(device, gpio, mode, delay_seconds, confirm, message);
 }
 
 bool GpioControl::SetState(const std::string& name, bool on) {
@@ -853,22 +869,25 @@ void GpioControl::RegisterMcpTools() {
         "不会阻塞等待；缺省 0 表示立即执行。"
         "用户说“30 秒后关掉台灯”“过一分钟打开风扇”“十秒后关”等带延时的要求时，"
         "必须调用本工具并带上 delay_seconds（一分钟=60），不要只是口头答应。"
-        "同一开关已有定时时，新的调用会替换旧定时。",
+        "confirm 可选布尔，默认 false：若该开关已有未到期定时，默认绝不覆盖，工具会返回一句"
+        "“已有定时…要改吗”的确认话术；必须先把这句话原样转述给用户，等用户明确同意后，"
+        "再带 confirm=true 调用一次才会替换。禁止在用户未确认时自行传 confirm=true。",
         PropertyList({Property("device", kPropertyTypeString),
                       Property("state", kPropertyTypeString),
-                      Property("delay_seconds", kPropertyTypeString, std::string("0"))}),
+                      Property("delay_seconds", kPropertyTypeString, std::string("0")),
+                      Property("confirm", kPropertyTypeBoolean, false)}),
         [](const PropertyList& props) -> ReturnValue {
             std::string msg;
             const std::string device = props["device"].value<std::string>();
             const std::string state = props["state"].value<std::string>();
             const std::string delay_raw = props["delay_seconds"].value<std::string>();
+            const bool confirm = props["confirm"].value<bool>();
             int delay_seconds = 0;
             if (!ParseDelaySeconds(delay_raw, &delay_seconds, &msg)) {
-                return std::string("操作失败：") + msg;
+                return msg;
             }
-            if (!GpioControl::GetInstance().SetByStateDelayed(device, state, delay_seconds, &msg)) {
-                return std::string("操作失败：") + msg;
-            }
+            /* 失败时 msg 也是可直接转述给用户的完整话术（含确认提示），不加“操作失败”前缀 */
+            GpioControl::GetInstance().SetByStateDelayed(device, state, delay_seconds, confirm, &msg);
             return msg;
         });
 
