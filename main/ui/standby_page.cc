@@ -215,7 +215,7 @@ void StandbyPage::CreateIfNeeded() {
     /* 倒计时占用底部提示行的位置；有定时时隐藏提示，无定时时恢复 */
     countdown_label_ = GpioTimerCountdown::Register(root_, LV_ALIGN_TOP_LEFT, 0, h - kHintBottom, w,
                                                    TextFont(display_), lv_color_hex(kAccent),
-                                                   LV_TEXT_ALIGN_CENTER, hint_label_);
+                                                   LV_TEXT_ALIGN_CENTER, hint_label_, true);
 }
 
 void StandbyPage::Destroy() {

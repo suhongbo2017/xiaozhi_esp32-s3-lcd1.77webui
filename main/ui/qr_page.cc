@@ -177,12 +177,12 @@ bool QrPage::Show(Display* display, const std::string& url, int seconds) {
         /* 底部留白（URL 下方）单独一行，不压二维码/URL */
         countdown_label_ = GpioTimerCountdown::Register(
             root_, LV_ALIGN_BOTTOM_MID, 0, 0, w - 6, countdown_font, lv_color_hex(0x1B2B3D),
-            LV_TEXT_ALIGN_CENTER);
+            LV_TEXT_ALIGN_CENTER, nullptr, true);
 #else
         /* 大屏放在二维码下方的空白处，避开 URL 和底部提示 */
         countdown_label_ = GpioTimerCountdown::Register(
             root_, LV_ALIGN_TOP_MID, 0, kQrTop + kQrSize + 6, w - 16, countdown_font,
-            lv_color_hex(0x1B2B3D), LV_TEXT_ALIGN_CENTER);
+            lv_color_hex(0x1B2B3D), LV_TEXT_ALIGN_CENTER, nullptr, true);
 #endif
     }
 

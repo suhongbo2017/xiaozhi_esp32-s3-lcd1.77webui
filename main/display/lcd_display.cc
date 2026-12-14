@@ -406,8 +406,6 @@ void LcdDisplay::UpdateTimerCountdown() {
     std::vector<std::string> notifications;
     {
         DisplayLockGuard lock(this);
-        GpioTimerCountdown::UpdateAll(pending);
-
         auto* theme = static_cast<LvglTheme*>(current_theme_);
         const lv_font_t* font =
             (theme != nullptr && theme->text_font() != nullptr) ? theme->text_font()->font() : nullptr;
@@ -417,6 +415,11 @@ void LcdDisplay::UpdateTimerCountdown() {
                 notifications.push_back(msg);
             }
         }
+        if (!notifications.empty()) {
+            /* 待机/二维码/音乐页没有可见的 base 状态栏，用它们自己的倒计时行显示通知 */
+            GpioTimerCountdown::ShowTransient(notifications.back(), 2000);
+        }
+        GpioTimerCountdown::UpdateAll(pending);
     }
 
     /* ShowNotification 自己会加显示锁，不能在上面持锁时调用 */

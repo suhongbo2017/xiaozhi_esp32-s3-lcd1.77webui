@@ -215,7 +215,7 @@ void MusicPage::CreateIfNeeded() {
     /* 底部最下一行留给 GPIO 定时倒计时，不压进度/时间 */
     countdown_label_ = GpioTimerCountdown::Register(
         root_, LV_ALIGN_BOTTOM_MID, 0, 0, w - 2 * kPad, font, lv_color_hex(kAccent),
-        LV_TEXT_ALIGN_CENTER);
+        LV_TEXT_ALIGN_CENTER, nullptr, true);
 
     ESP_LOGI(TAG, "music page created (%dx%d, 5-line lyrics)", w, h);
 }

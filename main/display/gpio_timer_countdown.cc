@@ -1,6 +1,8 @@
 #include "gpio_timer_countdown.h"
 
 #include <atomic>
+#include <cstdint>
+#include <esp_timer.h>
 #include <mutex>
 
 namespace {
@@ -14,11 +16,14 @@ struct Entry {
     int active_width = 0;
     bool visible = false;
     std::string last_text;
+    bool show_transient = false;
 };
 
 std::mutex g_registry_mutex;
 std::vector<Entry> g_entries;
 std::atomic<bool> g_any_visible{false};
+std::string g_transient_text;
+int64_t g_transient_until_us = 0;
 
 bool DecodeUtf8(const std::string& text, size_t* index, uint32_t* codepoint) {
     const unsigned char c = static_cast<unsigned char>(text[*index]);
@@ -125,7 +130,8 @@ Entry* FindLocked(lv_obj_t* label) {
 
 lv_obj_t* GpioTimerCountdown::Register(lv_obj_t* parent, lv_align_t align, int x_ofs, int y_ofs,
                                        int active_width, const lv_font_t* font, lv_color_t color,
-                                       lv_text_align_t text_align, lv_obj_t* companion) {
+                                       lv_text_align_t text_align, lv_obj_t* companion,
+                                       bool show_transient) {
     if (parent == nullptr || font == nullptr || active_width <= 0) {
         return nullptr;
     }
@@ -140,7 +146,8 @@ lv_obj_t* GpioTimerCountdown::Register(lv_obj_t* parent, lv_align_t align, int x
     lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
 
     std::lock_guard<std::mutex> lock(g_registry_mutex);
-    g_entries.push_back(Entry{label, companion, align, x_ofs, y_ofs, active_width, false, {}});
+    g_entries.push_back(
+        Entry{label, companion, align, x_ofs, y_ofs, active_width, false, {}, show_transient});
     return label;
 }
 
@@ -177,28 +184,29 @@ void GpioTimerCountdown::ResetLabel(lv_obj_t* label) {
     RefreshAnyVisibleLocked();
 }
 
+void GpioTimerCountdown::ShowTransient(const std::string& text, int duration_ms) {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
+    g_transient_text = text;
+    g_transient_until_us = esp_timer_get_time() + static_cast<int64_t>(duration_ms) * 1000;
+}
+
 void GpioTimerCountdown::UpdateAll(const std::vector<PendingGpioTimer>& pending) {
     std::lock_guard<std::mutex> lock(g_registry_mutex);
-    if (pending.empty()) {
-        for (auto& e : g_entries) {
-            if (e.visible) {
-                lv_obj_add_flag(e.label, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_set_width(e.label, 0);
-                e.visible = false;
-                e.last_text.clear();
-            }
-            if (e.companion != nullptr) {
-                lv_obj_remove_flag(e.companion, LV_OBJ_FLAG_HIDDEN);
-            }
-        }
-        g_any_visible = false;
-        return;
+    const int64_t now = esp_timer_get_time();
+    if (!g_transient_text.empty() && now >= g_transient_until_us) {
+        g_transient_text.clear();
     }
+    const bool transient = !g_transient_text.empty();
 
     bool any_visible = false;
     for (auto& e : g_entries) {
         const lv_font_t* font = lv_obj_get_style_text_font(e.label, LV_PART_MAIN);
-        std::string text = CountdownText(pending, font);
+        std::string text;
+        if (transient && e.show_transient && FontHasText(font, g_transient_text)) {
+            text = g_transient_text;
+        } else if (!pending.empty()) {
+            text = CountdownText(pending, font);
+        }
         if (text.empty()) {
             if (e.visible) {
                 lv_obj_add_flag(e.label, LV_OBJ_FLAG_HIDDEN);
