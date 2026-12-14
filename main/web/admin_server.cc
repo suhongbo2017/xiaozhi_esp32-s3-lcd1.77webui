@@ -446,6 +446,7 @@ esp_err_t HandleGpio(httpd_req_t* req) {
             bool on = false;
             gpio.GetState(d.name, &on);
             cJSON_AddBoolToObject(item, "on", on);
+            cJSON_AddNumberToObject(item, "timer_seconds_left", gpio.TimerSecondsLeft(d.name));
             cJSON_AddItemToArray(arr, item);
         }
         auto* reserved = cJSON_AddArrayToObject(root, "reserved");
@@ -485,15 +486,42 @@ esp_err_t HandleGpio(httpd_req_t* req) {
         return ESP_FAIL;
     }
 
-    /* 即时控制：{"name":..,"state":..} */
+    /* 即时/定时控制：{"name":..,"state":..,"delay_seconds":30,"confirm":false}
+     * 语义与 MCP self.gpio.set 完全一致；delay_seconds 支持数字或 "30"/"30秒"。 */
     auto* ctl_name = cJSON_GetObjectItem(root, "name");
     auto* ctl_state = cJSON_GetObjectItem(root, "state");
     if (cJSON_IsString(ctl_name) && cJSON_IsString(ctl_state)) {
         std::string msg;
-        bool ok = gpio.SetByState(ctl_name->valuestring, ctl_state->valuestring, &msg);
+        int delay_seconds = 0;
+        bool confirm = false;
+        bool need_confirm = false;
+        bool bad_request = false;
+        auto* ctl_delay = cJSON_GetObjectItem(root, "delay_seconds");
+        if (ctl_delay != nullptr) {
+            std::string raw;
+            if (cJSON_IsString(ctl_delay)) {
+                raw = ctl_delay->valuestring;
+            } else if (cJSON_IsNumber(ctl_delay)) {
+                raw = std::to_string(ctl_delay->valueint);
+            } else {
+                msg = "delay_seconds 必须是整数秒或字符串";
+                bad_request = true;
+            }
+            if (!bad_request && !GpioControl::ParseDelaySeconds(raw, &delay_seconds, &msg)) {
+                bad_request = true;
+            }
+        }
+        bool ok = false;
+        if (!bad_request) {
+            const auto* ctl_confirm = cJSON_GetObjectItem(root, "confirm");
+            confirm = cJSON_IsBool(ctl_confirm) && cJSON_IsTrue(ctl_confirm);
+            ok = gpio.SetByStateDelayed(ctl_name->valuestring, ctl_state->valuestring,
+                                        delay_seconds, confirm, &msg, &need_confirm);
+        }
         cJSON_Delete(root);
         cJSON* resp = cJSON_CreateObject();
         cJSON_AddBoolToObject(resp, "ok", ok);
+        cJSON_AddBoolToObject(resp, "need_confirm", need_confirm);
         cJSON_AddStringToObject(resp, "message", msg.c_str());
         char* out = cJSON_PrintUnformatted(resp);
         httpd_resp_sendstr(req, out != nullptr ? out : "{\"ok\":false}");

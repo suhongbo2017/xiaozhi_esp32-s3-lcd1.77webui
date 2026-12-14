@@ -174,7 +174,7 @@ bool ParseMode(const std::string& state, int* mode) {
 }
 
 /** delay_seconds 允许 "30" / "30s" / "30秒" / 数字；空串表示 0 */
-bool ParseDelaySeconds(const std::string& raw, int* seconds, std::string* error) {
+bool ParseDelaySecondsText(const std::string& raw, int* seconds, std::string* error) {
     size_t begin = 0;
     size_t end = raw.size();
     while (begin < end && std::isspace(static_cast<unsigned char>(raw[begin]))) {
@@ -385,7 +385,7 @@ void TimerFired(void* arg) {
 }
 
 bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seconds, bool confirm,
-                   std::string* message) {
+                   std::string* message, bool* need_confirm) {
     std::lock_guard<std::mutex> timer_lock(g_timer_mutex);
     if (!EnsureTimersReady()) {
         if (message != nullptr) {
@@ -414,6 +414,9 @@ bool ScheduleTimer(const std::string& device, int gpio, int mode, int delay_seco
         }
         /* 已有未到期定时且未确认：保持旧定时不动，返回需要转述给用户的确认话术 */
         if (old_slot >= 0 && !confirm) {
+            if (need_confirm != nullptr) {
+                *need_confirm = true;
+            }
             const std::string old_state =
                 PendingText(g_timers[old_slot].mode, g_timers[old_slot].due_us, now);
             char buf[320];
@@ -525,6 +528,10 @@ void CancelAllTimers(const char* reason) {
 GpioControl& GpioControl::GetInstance() {
     static GpioControl instance;
     return instance;
+}
+
+bool GpioControl::ParseDelaySeconds(const std::string& raw, int* seconds, std::string* error) {
+    return ParseDelaySecondsText(raw, seconds, error);
 }
 
 bool GpioControl::IsReserved(int gpio, std::string* reason) const {
@@ -694,7 +701,11 @@ bool GpioControl::SetByState(const std::string& key, const std::string& state, s
 }
 
 bool GpioControl::SetByStateDelayed(const std::string& key, const std::string& state,
-                                    int delay_seconds, bool confirm, std::string* message) {
+                                    int delay_seconds, bool confirm, std::string* message,
+                                    bool* need_confirm) {
+    if (need_confirm != nullptr) {
+        *need_confirm = false;
+    }
     int mode = kTimerOn;
     if (!ParseMode(state, &mode)) {
         if (message) {
@@ -732,7 +743,7 @@ bool GpioControl::SetByStateDelayed(const std::string& key, const std::string& s
         }
     }
 
-    return ScheduleTimer(device, gpio, mode, delay_seconds, confirm, message);
+    return ScheduleTimer(device, gpio, mode, delay_seconds, confirm, message, need_confirm);
 }
 
 bool GpioControl::SetState(const std::string& name, bool on) {
@@ -788,6 +799,22 @@ bool GpioControl::CancelTimer(const std::string& key, std::string* message) {
         *message = "已取消「" + device + "」的定时（原定 " + old_text + "）";
     }
     return true;
+}
+
+int GpioControl::TimerSecondsLeft(const std::string& name) const {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const int idx = FindIndex(name);
+    if (idx < 0) {
+        return 0;
+    }
+    const std::string& device = g_devices[idx].name;
+    const int64_t now = esp_timer_get_time();
+    for (int i = 0; i < kMaxTimers; i++) {
+        if (g_timers[i].active && g_timers[i].device == device) {
+            return RemainingSeconds(g_timers[i].due_us, now);
+        }
+    }
+    return 0;
 }
 
 std::string GpioControl::DescribeTimers() const {
@@ -884,7 +911,7 @@ void GpioControl::RegisterMcpTools() {
             const std::string delay_raw = props["delay_seconds"].value<std::string>();
             const bool confirm = props["confirm"].value<bool>();
             int delay_seconds = 0;
-            if (!ParseDelaySeconds(delay_raw, &delay_seconds, &msg)) {
+            if (!GpioControl::ParseDelaySeconds(delay_raw, &delay_seconds, &msg)) {
                 return msg;
             }
             /* 失败时 msg 也是可直接转述给用户的完整话术（含确认提示），不加“操作失败”前缀 */

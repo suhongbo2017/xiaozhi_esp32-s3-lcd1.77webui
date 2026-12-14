@@ -181,6 +181,21 @@ OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音
 - 每个开关只保留一条定时，设备端最多 8 条；设备重启后定时自然消失，**不影响 NVS 里的开关配置**。
 - 定时到点后按当时配置执行（`toggle` 为翻转当时状态）。
 
+HTTP 接口（与 MCP 同一语义，便于无语音验证）：
+
+```sh
+# 30 秒后关闭台灯；若已有定时则返回 ok:false + need_confirm:true
+curl -s -X POST http://<设备IP>/api/gpio -H 'Content-Type: application/json' \
+  -d '{"name":"台灯","state":"off","delay_seconds":30}'
+
+# 用户确认后带 confirm=true 才替换
+curl -s -X POST http://<设备IP>/api/gpio -H 'Content-Type: application/json' \
+  -d '{"name":"台灯","state":"off","delay_seconds":30,"confirm":true}'
+
+# GET /api/gpio 的 devices[*].timer_seconds_left 给出剩余秒数（无定时为 0）
+curl -s http://<设备IP>/api/gpio
+```
+
 覆盖确认的对话示例：
 
 ```text

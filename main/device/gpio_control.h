@@ -39,15 +39,20 @@ public:
     /**
      * 带延时控制：delay_seconds > 0 时用一次性 esp_timer 安排，立即返回；
      * delay_seconds <= 0 等同 SetByState。
-     * 同一开关已有未到期定时时：confirm=false 不替换，message 返回确认话术；
-     * confirm=true 才取消旧定时并挂新定时。
+     * 同一开关已有未到期定时时：confirm=false 不替换，message 返回确认话术，
+     * need_confirm 置 true；confirm=true 才取消旧定时并挂新定时。
      */
     bool SetByStateDelayed(const std::string& name_or_index, const std::string& state,
-                           int delay_seconds, bool confirm, std::string* message);
+                           int delay_seconds, bool confirm, std::string* message,
+                           bool* need_confirm = nullptr);
+    /** 解析 delay_seconds 文本（"30"/"30s"/"30秒"/空），供 MCP 与 HTTP 共用 */
+    static bool ParseDelaySeconds(const std::string& raw, int* seconds, std::string* error);
     /** 取消该开关挂起的定时；message 说明取到与否 */
     bool CancelTimer(const std::string& name_or_index, std::string* message);
     /** 当前挂起的定时（开关名、目标状态、剩余秒数），给大模型看的 */
     std::string DescribeTimers() const;
+    /** 该开关挂起定时的剩余秒数；无定时返回 0（管理页展示用） */
+    int TimerSecondsLeft(const std::string& name) const;
     bool SetState(const std::string& name, bool on);
     bool GetState(const std::string& name, bool* on) const;
 

@@ -397,18 +397,29 @@ function renderGpio() {
     gpioDevices.forEach((d) => {
       const row = document.createElement('div');
       row.className = 'dev';
+      const timerLeft = Number(d.timer_seconds_left) || 0;
       row.innerHTML = `
         <div class="dev-l">
           <div class="dev-name">${d.name}</div>
           <div class="dev-sub">GPIO${d.gpio} · ${d.active_high ? '高电平' : '低电平'}${
-            d.initial_on ? ' · 上电开' : ''} · ${d.on ? '已打开' : '已关闭'}</div>
+            d.initial_on ? ' · 上电开' : ''} · ${d.on ? '已打开' : '已关闭'}${
+            timerLeft > 0 ? ` · 定时 ${timerLeft} 秒后` : ''}</div>
         </div>
         <div class="dev-r">
+          <input class="dev-timer" type="number" min="1" max="86400" inputmode="numeric"
+                 placeholder="秒" title="多少秒后翻转">
+          <button class="dev-timer-btn" title="到点后翻转开关">定时</button>
           <label class="sw"><input type="checkbox" ${d.on ? 'checked' : ''}><i></i></label>
           <button class="dev-del">删除</button>
         </div>`;
       const cb = row.querySelector('input[type=checkbox]');
       cb.onchange = () => gpioControl(d.name, cb.checked ? 'on' : 'off');
+      const timerInput = row.querySelector('.dev-timer');
+      row.querySelector('.dev-timer-btn').onclick = () => {
+        const sec = parseInt(timerInput.value, 10);
+        if (!(sec >= 1 && sec <= 86400)) { toast('定时秒数需为 1~86400', true); return; }
+        gpioControl(d.name, 'toggle', sec);
+      };
       row.querySelector('.dev-del').onclick = () => delAsk(d.name);
       box.appendChild(row);
     });
@@ -435,13 +446,20 @@ function renderGpio() {
     : '（暂无）';
 }
 
-async function gpioControl(name, state) {
+async function gpioControl(name, state, delaySeconds = 0, confirmed = false) {
   try {
+    const body = { name, state };
+    if (delaySeconds > 0) body.delay_seconds = delaySeconds;
+    if (confirmed) body.confirm = true;
     const r = await fetch('/api/gpio', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, state }),
+      body: JSON.stringify(body),
     });
     const j = await r.json();
+    if (j.need_confirm) {
+      if (!confirm(j.message || '该开关已有定时，确认替换？')) return;
+      return gpioControl(name, state, delaySeconds, true);
+    }
     toast(j.message || (j.ok ? '已执行' : '失败'), !j.ok);
     loadGpio();
   } catch (e) { toast('失败：' + e, true); }

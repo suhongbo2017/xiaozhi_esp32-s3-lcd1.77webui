@@ -130,6 +130,9 @@ button.warn{background:#4a3a12;color:var(--warn)}
 .dev-r{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .dev-del{background:none;border:0;color:#6f8aa6;font-size:12px;padding:6px;width:auto;margin:0}
 .dev-del:active{color:var(--danger)}
+.dev-timer{width:50px;margin:0;padding:5px 6px;font-size:12px;background:#0b1a2a;
+  border:1px solid var(--line2);color:var(--fg);border-radius:8px}
+.dev-timer-btn{width:auto;margin:0;padding:5px 8px;font-size:12px;background:#1b3350;color:#cfe3f7}
 
 /* ---------- 键值表 ---------- */
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12px}
