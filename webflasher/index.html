@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="在浏览器中通过 USB 为小智 ESP32-S3 LCD 1.77 烧录固件。" />
+  <title>小智 ESP32-S3 LCD 1.77 — 网页烧录</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #1c1f23; --muted: #5c6670; --border: #d9dee3; --accent: #1f6feb; --danger: #b42318; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #181c21; --fg: #e6e9ed; --muted: #9aa4af; --border: #2c333b; --accent: #4c8dff; --danger: #ff7b72; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 18px 56px; }
+    h1 { font-size: 26px; margin: 0 0 6px; }
+    h2 { font-size: 18px; margin: 0 0 10px; }
+    p { margin: 8px 0; }
+    .muted { color: var(--muted); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 18px; }
+    .pill { display: inline-block; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; }
+    .note { border-left: 3px solid var(--accent); padding: 8px 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 4px; }
+    .warn { border-left: 3px solid var(--danger); padding: 8px 12px; background: color-mix(in srgb, var(--danger) 8%, transparent); border-radius: 4px; }
+    #browser-note.ok { color: #1a7f37; }
+    #browser-note.bad { color: var(--danger); }
+    ol { padding-left: 22px; }
+    code { font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    esp-web-install-button button { font-size: 16px; font-weight: 600; padding: 10px 18px; margin: 6px 0; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+    .unsupported { color: var(--danger); }
+    footer { margin-top: 28px; font-size: 13px; color: var(--muted); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>小智 ESP32-S3 LCD 1.77</h1>
+  <p class="muted">在浏览器中通过 USB 烧录固件 · 板型 <code>esp32s3-lcd-ui</code> · ESP32-S3 · 16 MB Flash</p>
+  <p class="pill" id="version">固件版本读取中…</p>
+
+  <div class="card">
+    <h2>连接并烧录</h2>
+    <p id="browser-note" role="status">正在检查 Web Serial…</p>
+    <ol>
+      <li>使用<strong>桌面版 Chrome 或 Edge</strong>和 USB 数据线连接开发板，关闭串口监视器（<code>idf.py monitor</code> 等）。</li>
+      <li>点击下方按钮，在弹窗中选择设备的 USB/JTAG 或 COM 端口。</li>
+      <li>首次烧录或救砖可勾选 “Erase device”；只升级固件、想保留 WiFi/设置/GPIO 配置时<strong>不要勾选</strong>。</li>
+      <li>等待写入和校验完成，按一下 RESET（或等待自动重启）。</li>
+    </ol>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate" type="button">连接并安装固件</button>
+      <span class="unsupported" slot="unsupported">此浏览器不支持 Web Serial，请使用桌面版 Chrome 或 Edge。</span>
+      <span class="unsupported" slot="not-allowed">Web Serial 需要 HTTPS 或 localhost，请通过 GitHub Pages 地址访问，不要直接打开本地文件。</span>
+    </esp-web-install-button>
+    <p class="note">注意：ESP Web Tools 在设备不支持 Improv 时会弹出 “Erase device” 确认框。保留配置请选不擦除；选擦除会同时清空 NVS（WiFi、主题、GPIO 等）。</p>
+  </div>
+
+  <div class="card">
+    <h2>写入内容</h2>
+    <table>
+      <thead><tr><th>文件</th><th>偏移</th></tr></thead>
+      <tbody id="parts">
+        <tr><td colspan="2" class="muted">读取 manifest.json…</td></tr>
+      </tbody>
+    </table>
+    <p class="muted" style="margin-top:12px">不写入 NVS 区域（<code>0x9000–0xcfff</code>），因此默认升级会保留 WiFi、设置和 GPIO 配置。默认资源包会覆盖 assets 分区前段，尾部 1 MB 的用户图片区不受影响。</p>
+  </div>
+
+  <div class="card">
+    <h2>说明</h2>
+    <p>本页面通过 USB 串口直接和 ESP32-S3 ROM bootloader 通信，全程在浏览器内完成，不经过 WiFi。设备联网后的管理页（<code>http://&lt;设备IP&gt;/</code>）只负责设置与资源包更新，不能烧录固件。</p>
+    <p class="warn">此页面仅能在 <strong>HTTPS</strong>（GitHub Pages）或 <code>http://localhost</code> 下使用 Web Serial；直接双击打开本地 <code>file://</code> 文件无法烧录。</p>
+  </div>
+
+  <footer>
+    源码与固件构建：<a href="https://github.com/suhongbo2017/xiaozhi_esp32-s3-lcd1.77webui">suhongbo2017/xiaozhi_esp32-s3-lcd1.77webui</a>
+  </footer>
+</main>
+<script>
+(function () {
+  var note = document.getElementById('browser-note');
+  var serial = 'serial' in navigator;
+  var secure = window.isSecureContext;
+  if (serial && secure) {
+    note.textContent = '浏览器已就绪（Web Serial 可用），可以连接 ESP32-S3。';
+    note.className = 'ok';
+  } else if (!serial) {
+    note.textContent = '此浏览器不支持 Web Serial，请使用桌面版 Chrome 或 Edge。';
+    note.className = 'bad';
+  } else {
+    note.textContent = 'Web Serial 需要 HTTPS 或 localhost，请通过 GitHub Pages 地址访问。';
+    note.className = 'bad';
+  }
+
+  fetch('manifest.json', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (m) {
+    document.getElementById('version').textContent = '固件版本 ' + m.version;
+    var build = (m.builds || [])[0] || {};
+    var tbody = document.getElementById('parts');
+    tbody.textContent = '';
+    (build.parts || []).forEach(function (part) {
+      var tr = document.createElement('tr');
+      var name = document.createElement('td');
+      var off = document.createElement('td');
+      name.textContent = part.path;
+      off.textContent = '0x' + Number(part.offset).toString(16).toUpperCase();
+      tr.appendChild(name);
+      tr.appendChild(off);
+      tbody.appendChild(tr);
+    });
+  }).catch(function () {
+    document.getElementById('version').textContent = '未找到 manifest.json（本地预览请先运行 python scripts/build_webflasher.py 并伺服 dist/webflasher）';
+    var tbody = document.getElementById('parts');
+    tbody.innerHTML = '<tr><td colspan="2" class="muted">manifest.json 不可用</td></tr>';
+  });
+})();
+</script>
+</body>
+</html>
