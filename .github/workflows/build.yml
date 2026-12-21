@@ -46,3 +46,43 @@ jobs:
           name: xiaozhi_esp32s3-lcd-ui_${{ github.sha }}
           path: build/merged-binary.bin
           if-no-files-found: error
+
+      - name: Assemble web flasher site
+        run: python scripts/build_webflasher.py
+
+      - name: Upload web flasher site
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-site
+          path: dist/webflasher
+          if-no-files-found: error
+
+  deploy-pages:
+    name: Deploy web flasher
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download web flasher site
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-site
+          path: _site
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

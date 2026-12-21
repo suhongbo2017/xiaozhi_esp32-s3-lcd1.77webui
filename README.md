@@ -229,6 +229,28 @@ OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音
 assets 分区最后 1 MB 预留给用户开机图/待机背景图/聊天背景图，资源包热更新只擦除 assets.bin
 实际占用的扇区，不会动这块用户区。
 
+## 网页烧录（GitHub Pages + Web Serial）
+
+静态安装页在 `webflasher/index.html`，由 `.github/workflows/build.yml` 在每次 push 到 `main`
+构建后组装并部署到 GitHub Pages：
+
+```text
+https://suhongbo2017.github.io/xiaozhi_esp32-s3-lcd1.77webui/
+```
+
+- 首次使用需在仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。
+- 页面基于 ESP Web Tools（Web Serial），通过 USB 串口在桌面版 Chrome/Edge 中直接烧录，
+  不需要安装 ESP-IDF/esptool；不支持手机浏览器，也不能用 `file://` 直接打开。
+- 写入 bootloader `0x0`、分区表 `0x8000`、otadata `0xd000`、app `0x20000`、默认资源
+  `0x800000`；不写 NVS（`0x9000–0xcfff`），勾选不擦除即可保留 WiFi/设置/GPIO。
+- 本地生成与预览：
+
+```sh
+python scripts/build_webflasher.py        # 输出到 dist/webflasher/
+python -m http.server 4173 -d dist/webflasher
+# 打开 http://localhost:4173
+```
+
 ## 管理页
 
 设备联网后，浏览器打开：
