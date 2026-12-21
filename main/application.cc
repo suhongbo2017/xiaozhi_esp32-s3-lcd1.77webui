@@ -17,6 +17,7 @@ void QrPageRegisterMcpTool();
 #include "settings.h"
 #include "system_info.h"
 #include "text_glyph_payload.h"
+#include "watchdog/app_watchdog.h"
 #include "websocket_protocol.h"
 
 #include <driver/gpio.h>
@@ -260,7 +261,9 @@ void Application::Run() {
         MAIN_EVENT_START_LISTENING | MAIN_EVENT_STOP_LISTENING | MAIN_EVENT_ACTIVATION_DONE |
         MAIN_EVENT_STATE_CHANGED | MAIN_EVENT_PLAYBACK_DRAINED;
 
+    AppWatchdog::SetRequired(WatchdogChannel::kMain, true);
     while (true) {
+        AppWatchdog::Kick(WatchdogChannel::kMain);
         auto bits = xEventGroupWaitBits(event_group_, ALL_EVENTS, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (bits & MAIN_EVENT_ERROR) {
@@ -1513,6 +1516,9 @@ void Application::Reboot() {
 }
 
 bool Application::UpgradeFirmware(const std::string& url, const std::string& version) {
+    // OTA blocks its caller for minutes; it may run on the main task when
+    // triggered from MCP, so do not let the main-channel health check fire.
+    AppWatchdogSuspendGuard watchdog_guard;
     auto& board = Board::GetInstance();
     auto display = board.GetDisplay();
 

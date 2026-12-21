@@ -1,4 +1,5 @@
 #include "audio_service.h"
+#include "watchdog/app_watchdog.h"
 #include "afe_fetch_guard.h"
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -125,6 +126,8 @@ void AudioService::Start() {
     service_stopped_.store(false);
     xEventGroupClearBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING | AS_EVENT_WAKE_WORD_RUNNING |
         AS_EVENT_AUDIO_PROCESSOR_RUNNING | AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
+    AppWatchdog::SetRequired(WatchdogChannel::kAudioInput, false);
+    AppWatchdog::SetRequired(WatchdogChannel::kAudioAfe, false);
 
     esp_timer_start_periodic(audio_power_timer_, 1000000);
 
@@ -169,6 +172,8 @@ void AudioService::Start() {
 void AudioService::Stop() {
     esp_timer_stop(audio_power_timer_);
     service_stopped_.store(true);
+    AppWatchdog::SetRequired(WatchdogChannel::kAudioInput, false);
+    AppWatchdog::SetRequired(WatchdogChannel::kAudioAfe, false);
     xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING |
         AS_EVENT_WAKE_WORD_RUNNING |
         AS_EVENT_AUDIO_PROCESSOR_RUNNING);
@@ -242,11 +247,14 @@ void AudioService::AudioInputTask() {
     bool throttle_logged = false;
 
     while (true) {
+        // Not monitored while blocked waiting for input activity or stopping.
+        AppWatchdog::SetRequired(WatchdogChannel::kAudioInput, false);
         EventBits_t bits = xEventGroupWaitBits(event_group_, kAudioInputActiveBits |
             AS_EVENT_AUDIO_INPUT_STOP_REQUEST,
             pdFALSE, pdFALSE, portMAX_DELAY);
 
         if (service_stopped_.load()) {
+            AppWatchdog::SetRequired(WatchdogChannel::kAudioInput, false);
             // ADC continuous mode keeps its hardware mutex from start until stop,
             // so the input task that started it must also stop it before exiting.
             if (codec_->input_enabled()) {
@@ -269,6 +277,11 @@ void AudioService::AudioInputTask() {
                 continue;
             }
         }
+
+        // Any active input path (wake word, voice processing, or testing) means
+        // this task must keep making progress; idle waits stay unmonitored.
+        AppWatchdog::SetRequired(WatchdogChannel::kAudioInput, true);
+        AppWatchdog::Kick(WatchdogChannel::kAudioInput);
 
         if (audio_input_need_warmup_.exchange(false)) {
             vTaskDelay(pdMS_TO_TICKS(120));

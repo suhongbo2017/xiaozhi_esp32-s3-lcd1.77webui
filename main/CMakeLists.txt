@@ -56,6 +56,7 @@ set(SOURCES "audio/audio_codec.cc"
             "settings.cc"
             "device_state_machine.cc"
             "assets.cc"
+            "watchdog/app_watchdog.cc"
             "main.cc"
             )
 

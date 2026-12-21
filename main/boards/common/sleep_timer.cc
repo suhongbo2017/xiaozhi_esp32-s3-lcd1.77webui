@@ -3,6 +3,7 @@
 #include "board.h"
 #include "display.h"
 #include "settings.h"
+#include "watchdog/app_watchdog.h"
 
 #include <esp_log.h>
 #include <esp_sleep.h>
@@ -88,6 +89,10 @@ void SleepTimer::CheckTimer() {
             }
         
             app.Schedule([this, &app]() {
+                // The main task is parked in esp_light_sleep_start() for up to
+                // 30s per iteration; skip health checks and rebase heartbeats
+                // on every exit path before returning to the event loop.
+                AppWatchdogSuspendGuard watchdog_guard;
                 while (in_light_sleep_mode_) {
                     auto& board = Board::GetInstance();
                     board.GetDisplay()->UpdateStatusBar(true);

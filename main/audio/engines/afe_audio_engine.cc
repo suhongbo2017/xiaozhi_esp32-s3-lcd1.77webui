@@ -12,6 +12,7 @@
 
 #include "audio_service.h"
 #include "wake_words/custom_wake_word.h"
+#include "watchdog/app_watchdog.h"
 
 #define TAG "AfeAudioEngine"
 
@@ -429,11 +430,16 @@ void AfeAudioEngine::ApplyPendingReset() {
 
 void AfeAudioEngine::ProcessingTask() {
     while (true) {
+        // Only monitored while the AFE is active; blocked waiting for
+        // reactivation must never look like a stalled fetch task.
+        AppWatchdog::SetRequired(WatchdogChannel::kAudioAfe, false);
         xEventGroupWaitBits(event_group_, kAfeActive, pdFALSE, pdTRUE, portMAX_DELAY);
         ApplyPendingReset();
         if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
             continue;
         }
+        AppWatchdog::SetRequired(WatchdogChannel::kAudioAfe, true);
+        AppWatchdog::Kick(WatchdogChannel::kAudioAfe);
         if (afe_control_dirty_.exchange(false)) {
             // WakeNet/AEC toggles are not safe against a concurrent fetch,
             // so they are applied here, in the task that owns the fetch side.
@@ -443,6 +449,7 @@ void AfeAudioEngine::ProcessingTask() {
         auto* result = afe_iface_->fetch_with_delay(afe_data_, kAfeFetchTimeout);
         // Heartbeat: proves the fetch task is scheduled and AFE fetch returns.
         fetch_heartbeat_ms_.store(NowMs());
+        AppWatchdog::Kick(WatchdogChannel::kAudioAfe);
         if (generation != control_generation_.load() ||
             (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
             // A disable/re-enable may make an old blocked fetch return after the

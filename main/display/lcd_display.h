@@ -40,6 +40,7 @@ protected:
     void InitializeLcdThemes();
     void CreateTimerCountdownLabel(lv_obj_t* parent, LvglTheme* theme);
     void UpdateTimerCountdown();
+    void StartDisplayWatchdog();
     virtual bool Lock(int timeout_ms = 0) override;
     virtual void Unlock() override;
 

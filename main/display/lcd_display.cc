@@ -6,6 +6,7 @@
 #include "lvgl_theme.h"
 #include "settings.h"
 #include "ui/user_image.h"
+#include "watchdog/app_watchdog.h"
 
 #include <esp_err.h>
 #include <esp_log.h>
@@ -586,6 +587,7 @@ void LcdDisplay::SetupUI() {
     emoji_image_ = nullptr;
     emoji_label_ = nullptr;
     (void)large_icon_font;
+    StartDisplayWatchdog();
 }
 #if CONFIG_IDF_TARGET_ESP32P4
 #define MAX_MESSAGES 40
@@ -1180,6 +1182,7 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_color(low_battery_label_, lv_color_white(), 0);
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
+    StartDisplayWatchdog();
 }
 
 void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
@@ -1263,6 +1266,20 @@ void LcdDisplay::ClearChatMessages() {
     }
 }
 #endif
+
+void LcdDisplay::StartDisplayWatchdog() {
+    lv_timer_t* timer = lv_timer_create(
+        [](lv_timer_t* timer) {
+            (void)timer;
+            AppWatchdog::Kick(WatchdogChannel::kDisplay);
+        },
+        1000, nullptr);
+    if (timer == nullptr) {
+        ESP_LOGE(TAG, "Failed to create display watchdog timer");
+        return;
+    }
+    AppWatchdog::SetRequired(WatchdogChannel::kDisplay, true);
+}
 
 void LcdDisplay::SetEmotion(const char* emotion) {
     if (!setup_ui_called_) {
