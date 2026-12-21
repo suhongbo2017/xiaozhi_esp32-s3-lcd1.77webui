@@ -19,11 +19,15 @@ void AudioCodec::OutputData(std::vector<int16_t>& data) {
 }
 
 bool AudioCodec::InputData(std::vector<int16_t>& data) {
-    int samples = Read(data.data(), data.size());
-    if (samples > 0) {
-        return true;
+    if (data.empty()) {
+        return false;
     }
-    return false;
+    const int expected = static_cast<int>(data.size());
+    const int samples = Read(data.data(), expected);
+    // A codec read that returns fewer samples (or 0) means the frame is
+    // incomplete/failed. Treating it as success lets the input task spin at
+    // full speed, flooding the AFE ringbuffer and starving the fetch task.
+    return samples == expected;
 }
 
 void AudioCodec::Start() {

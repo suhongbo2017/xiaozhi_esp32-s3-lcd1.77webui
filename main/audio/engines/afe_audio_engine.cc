@@ -6,6 +6,7 @@
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_vadn_models.h>
 
@@ -19,6 +20,17 @@ static constexpr bool kUseAfeForVoiceProcessing = true;
 #else
 static constexpr bool kUseAfeForVoiceProcessing = false;
 #endif
+
+// AFE fetch is normally fed every ~32ms. A bounded wait prevents the fetch
+// task from sleeping forever inside esp-sr if feeding stops for any reason;
+// 200ms is still several AFE frames and well above normal jitter.
+static constexpr TickType_t kAfeFetchTimeout = pdMS_TO_TICKS(200);
+static constexpr int64_t kFetchErrorLogIntervalMs = 5000;
+static constexpr int64_t kStallLogIntervalMs = 5000;
+
+int64_t AfeAudioEngine::NowMs() {
+    return esp_timer_get_time() / 1000;
+}
 
 AfeAudioEngine::AfeAudioEngine() {
     event_group_ = xEventGroupCreate();
@@ -201,15 +213,60 @@ void AfeAudioEngine::Feed(std::vector<int16_t>&& data) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(input_buffer_mutex_);
-    if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
-        return;
+    bool yield = false;
+    bool reboot = false;
+    bool log_stall = false;
+    {
+        std::lock_guard<std::mutex> lock(input_buffer_mutex_);
+        if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
+            return;
+        }
+        const int64_t now_ms = NowMs();
+        const auto decision = fetch_guard_.BeforeFeed(now_ms, fetch_heartbeat_ms_.load());
+        if (decision.skip_feed) {
+            // AFE fetch is not consuming the ringbuffer. Drop the current
+            // buffer and yield so the fetch task gets CPU instead of letting
+            // audio_input spin on a full AFE ringbuffer.
+            input_buffer_.clear();
+            yield = true;
+            reboot = decision.request_reboot;
+        } else {
+            input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
+            const size_t chunk_size =
+                afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();
+            while (input_buffer_.size() >= chunk_size) {
+                const int fed = afe_iface_->feed(afe_data_, input_buffer_.data());
+                input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunk_size);
+                if (fed <= 0) {
+                    // AFE(FEED) ringbuffer full or feed rejected: stop feeding
+                    // and let fetch drain it before trying again.
+                    log_stall = fetch_guard_.OnFeedDropped(now_ms, fetch_heartbeat_ms_.load());
+                    input_buffer_.clear();
+                    yield = true;
+                    break;
+                }
+                fetch_guard_.OnFeedAccepted(fetch_heartbeat_ms_.load());
+            }
+        }
     }
-    input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
-    size_t chunk_size = afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();
-    while (input_buffer_.size() >= chunk_size) {
-        afe_iface_->feed(afe_data_, input_buffer_.data());
-        input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunk_size);
+
+    if (log_stall) {
+        const int64_t now_ms = NowMs();
+        if (now_ms - last_stall_log_ms_ >= kStallLogIntervalMs) {
+            last_stall_log_ms_ = now_ms;
+            ESP_LOGW(TAG, "AFE fetch stalled: feed dropped, pausing feed and yielding to fetch");
+        }
+    }
+    if (reboot) {
+        ESP_LOGE(TAG, "AFE fetch stalled for over %lld ms; restarting device to recover audio",
+                 static_cast<long long>(AfeFetchGuard::kRebootAfterMs));
+        vTaskDelay(pdMS_TO_TICKS(50));
+        esp_restart();
+    }
+    if (yield) {
+        // Release input_buffer_mutex_ before delaying so ProcessingTask can
+        // take it in ApplyPendingReset().
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
 
@@ -287,11 +344,14 @@ void AfeAudioEngine::UpdateActiveState() {
          (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)));
     if (afe_active) {
         xEventGroupSetBits(event_group_, kAfeActive);
+        fetch_heartbeat_ms_.store(NowMs());
     } else {
         xEventGroupClearBits(event_group_, kAfeActive);
         control_generation_.fetch_add(1);
         std::lock_guard<std::mutex> lock(input_buffer_mutex_);
         input_buffer_.clear();
+        fetch_guard_.Reset();
+        fetch_heartbeat_ms_.store(NowMs());
         if (afe_data_ != nullptr) {
             // Don't call reset_buffer() here: this runs in the main task while
             // ProcessingTask may be inside fetch_with_delay() on the same AFE
@@ -380,7 +440,9 @@ void AfeAudioEngine::ProcessingTask() {
             ApplyAfeControls();
         }
         const uint32_t generation = control_generation_.load();
-        auto* result = afe_iface_->fetch_with_delay(afe_data_, portMAX_DELAY);
+        auto* result = afe_iface_->fetch_with_delay(afe_data_, kAfeFetchTimeout);
+        // Heartbeat: proves the fetch task is scheduled and AFE fetch returns.
+        fetch_heartbeat_ms_.store(NowMs());
         if (generation != control_generation_.load() ||
             (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
             // A disable/re-enable may make an old blocked fetch return after the
@@ -389,8 +451,10 @@ void AfeAudioEngine::ProcessingTask() {
             continue;
         }
         if (result == nullptr || result->ret_value == ESP_FAIL) {
-            if (result != nullptr) {
-                ESP_LOGW(TAG, "AFE fetch failed: %d", result->ret_value);
+            const int64_t now_ms = NowMs();
+            if (now_ms - last_fetch_error_log_ms_ >= kFetchErrorLogIntervalMs) {
+                last_fetch_error_log_ms_ = now_ms;
+                ESP_LOGW(TAG, "AFE fetch failed: %d", result != nullptr ? result->ret_value : -1);
             }
             continue;
         }

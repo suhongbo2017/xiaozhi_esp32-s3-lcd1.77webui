@@ -15,6 +15,7 @@
 #include <freertos/event_groups.h>
 #include <freertos/task.h>
 
+#include "afe_fetch_guard.h"
 #include "audio_engine.h"
 #include "wake_words/wake_word_audio_cache.h"
 
@@ -76,6 +77,15 @@ private:
     std::atomic<bool> afe_control_dirty_{false};
     // Deferred output_buffer_ clear, performed by the output-producing task
     std::atomic<bool> output_reset_pending_{false};
+    // Timestamp (ms, esp_timer) of the last fetch call return. Updated by
+    // ProcessingTask; read by Feed's stall guard. A frozen timestamp means the
+    // fetch task is not being scheduled or is stuck inside AFE.
+    std::atomic<int64_t> fetch_heartbeat_ms_{0};
+    // Feed-side backpressure/stall guard; accessed under input_buffer_mutex_.
+    AfeFetchGuard fetch_guard_;
+    // Rate limit for fetch failure logging (ProcessingTask only).
+    int64_t last_fetch_error_log_ms_ = 0;
+    int64_t last_stall_log_ms_ = 0;
     // Incremented whenever an active AFE session is invalidated. ProcessingTask
     // uses it to reject a fetch result produced before a disable/re-enable cycle.
     std::atomic<uint32_t> control_generation_{0};
@@ -108,6 +118,7 @@ private:
     void ApplyAfeControls();
     void ApplyPendingReset();
     void OutputRawAudio(const std::vector<int16_t>& data);
+    static int64_t NowMs();
     void HandleWakeWordResult(const afe_fetch_result_t* result);
     void HandleVoiceResult(const afe_fetch_result_t* result);
 };

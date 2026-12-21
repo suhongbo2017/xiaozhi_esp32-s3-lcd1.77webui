@@ -1,6 +1,8 @@
 #include "es8311_audio_codec.h"
 
+#include <esp_err.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -81,26 +83,37 @@ Es8311AudioCodec::~Es8311AudioCodec() {
     audio_codec_delete_data_if(data_if_);
 }
 
+esp_err_t Es8311AudioCodec::OpenDeviceLocked() {
+    esp_codec_dev_cfg_t dev_cfg = {
+        .dev_type = ESP_CODEC_DEV_TYPE_IN_OUT,
+        .codec_if = codec_if_,
+        .data_if = data_if_,
+    };
+    dev_ = esp_codec_dev_new(&dev_cfg);
+    if (dev_ == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_codec_dev_sample_info_t fs = {
+        .bits_per_sample = 16,
+        .channel = 1,
+        .channel_mask = 0,
+        .sample_rate = (uint32_t)input_sample_rate_,
+        .mclk_multiple = 0,
+    };
+    esp_err_t err = esp_codec_dev_open(dev_, &fs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_codec_dev_set_in_gain(dev_, input_gain_);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return esp_codec_dev_set_out_vol(dev_, output_volume_);
+}
+
 void Es8311AudioCodec::UpdateDeviceState() {
     if ((input_enabled_ || output_enabled_) && dev_ == nullptr) {
-        esp_codec_dev_cfg_t dev_cfg = {
-            .dev_type = ESP_CODEC_DEV_TYPE_IN_OUT,
-            .codec_if = codec_if_,
-            .data_if = data_if_,
-        };
-        dev_ = esp_codec_dev_new(&dev_cfg);
-        assert(dev_ != NULL);
-
-        esp_codec_dev_sample_info_t fs = {
-            .bits_per_sample = 16,
-            .channel = 1,
-            .channel_mask = 0,
-            .sample_rate = (uint32_t)input_sample_rate_,
-            .mclk_multiple = 0,
-        };
-        ESP_ERROR_CHECK(esp_codec_dev_open(dev_, &fs));
-        ESP_ERROR_CHECK(esp_codec_dev_set_in_gain(dev_, input_gain_));
-        ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(dev_, output_volume_));
+        ESP_ERROR_CHECK(OpenDeviceLocked());
     } else if (!input_enabled_ && !output_enabled_ && dev_ != nullptr) {
         ESP_ERROR_CHECK(esp_codec_dev_close(dev_));
         esp_codec_dev_delete(dev_);
@@ -109,6 +122,26 @@ void Es8311AudioCodec::UpdateDeviceState() {
     if (pa_pin_ != GPIO_NUM_NC) {
         int level = output_enabled_ ? 1 : 0;
         gpio_set_level(pa_pin_, pa_inverted_ ? !level : level);
+    }
+}
+
+void Es8311AudioCodec::RecoverInput() {
+    std::lock_guard<std::mutex> lock(data_if_mutex_);
+    ESP_LOGW(TAG, "ES8311 input read stalled; reopening codec device");
+    if (dev_ != nullptr) {
+        esp_codec_dev_close(dev_);
+        esp_codec_dev_delete(dev_);
+        dev_ = nullptr;
+    }
+    if (input_enabled_ || output_enabled_) {
+        esp_err_t err = OpenDeviceLocked();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "ES8311 reopen failed: %s", esp_err_to_name(err));
+            if (dev_ != nullptr) {
+                esp_codec_dev_delete(dev_);
+                dev_ = nullptr;
+            }
+        }
     }
 }
 
@@ -203,15 +236,46 @@ void Es8311AudioCodec::EnableOutput(bool enable) {
 }
 
 int Es8311AudioCodec::Read(int16_t* dest, int samples) {
-    if (input_enabled_) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_read(dev_, (void*)dest, samples * sizeof(int16_t)));
+    if (!input_enabled_ || dest == nullptr || samples <= 0) {
+        return 0;
     }
-    return samples;
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (dev_ != nullptr) {
+        err = esp_codec_dev_read(dev_, (void*)dest, samples * sizeof(int16_t));
+    }
+    if (err == ESP_OK) {
+        input_error_count_ = 0;
+        return samples;
+    }
+
+    ++input_error_count_;
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    if (now_ms - last_input_error_log_ms_ >= 1000) {
+        last_input_error_log_ms_ = now_ms;
+        ESP_LOGW(TAG, "ES8311 input read failed: %s (consecutive=%d)",
+                 esp_err_to_name(err), input_error_count_);
+    }
+    if (input_error_count_ >= 20) {
+        // A stuck I2S RX/codec-device state must not turn into an unthrottled
+        // read loop that floods AFE and starves the fetch task.
+        input_error_count_ = 0;
+        RecoverInput();
+    }
+    return 0;
 }
 
 int Es8311AudioCodec::Write(const int16_t* data, int samples) {
-    if (output_enabled_) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_write(dev_, (void*)data, samples * sizeof(int16_t)));
+    if (!output_enabled_ || dev_ == nullptr || data == nullptr || samples <= 0) {
+        return 0;
+    }
+    const esp_err_t err = esp_codec_dev_write(dev_, (void*)data, samples * sizeof(int16_t));
+    if (err != ESP_OK) {
+        const int64_t now_ms = esp_timer_get_time() / 1000;
+        if (now_ms - last_output_error_log_ms_ >= 1000) {
+            last_output_error_log_ms_ = now_ms;
+            ESP_LOGW(TAG, "ES8311 output write failed: %s", esp_err_to_name(err));
+        }
+        return 0;
     }
     return samples;
 }

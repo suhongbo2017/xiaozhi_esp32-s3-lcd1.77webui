@@ -7,6 +7,7 @@
 #include <driver/gpio.h>
 #include <esp_codec_dev.h>
 #include <esp_codec_dev_defaults.h>
+#include <cstdint>
 #include <mutex>
 
 
@@ -25,6 +26,12 @@ private:
     void CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout, gpio_num_t din);
     void ResetCodec();
     void UpdateDeviceState();
+    esp_err_t OpenDeviceLocked();
+    void RecoverInput();
+
+    int input_error_count_ = 0;
+    int64_t last_input_error_log_ms_ = 0;
+    int64_t last_output_error_log_ms_ = 0;
 
     virtual int Read(int16_t* dest, int samples) override;
     virtual int Write(const int16_t* data, int samples) override;

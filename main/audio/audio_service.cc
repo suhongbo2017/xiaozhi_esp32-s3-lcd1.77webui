@@ -1,5 +1,7 @@
 #include "audio_service.h"
+#include "afe_fetch_guard.h"
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <cstring>
 
 #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)        \
@@ -236,6 +238,8 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
 void AudioService::AudioInputTask() {
     constexpr EventBits_t kAudioInputActiveBits = AS_EVENT_AUDIO_TESTING_RUNNING |
         AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING;
+    AudioInputPacer pacer;
+    bool throttle_logged = false;
 
     while (true) {
         EventBits_t bits = xEventGroupWaitBits(event_group_, kAudioInputActiveBits |
@@ -280,6 +284,7 @@ void AudioService::AudioInputTask() {
             }
             std::vector<int16_t> data;
             int samples = OPUS_FRAME_DURATION_MS * 16000 / 1000;
+            const int64_t read_start_us = esp_timer_get_time();
             if (ReadAudioData(data, 16000, samples)) {
                 // If input channels is 2, we need to fetch the left channel data
                 if (codec_->input_channels() == 2) {
@@ -290,18 +295,45 @@ void AudioService::AudioInputTask() {
                     data = std::move(mono_data);
                 }
                 PushTaskToEncodeQueue(kAudioTaskTypeEncodeToTestingQueue, std::move(data));
+                const uint32_t elapsed_ms =
+                    static_cast<uint32_t>((esp_timer_get_time() - read_start_us) / 1000);
+                if (pacer.Update(true, elapsed_ms)) {
+                    if (!throttle_logged) {
+                        throttle_logged = true;
+                        ESP_LOGW(TAG, "Audio input returned faster than real time; throttling to protect AFE fetch");
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(1));
+                } else {
+                    throttle_logged = false;
+                }
                 continue;
             }
+            pacer.Update(false, static_cast<uint32_t>((esp_timer_get_time() - read_start_us) / 1000));
+            throttle_logged = false;
         }
 
         /* Feed the selected audio engine */
         if (bits & (AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING)) {
             int samples = 160; // 10ms
             std::vector<int16_t> data;
+            const int64_t read_start_us = esp_timer_get_time();
             if (ReadAudioData(data, 16000, samples)) {
                 audio_engine_->Feed(std::move(data));
+                const uint32_t elapsed_ms =
+                    static_cast<uint32_t>((esp_timer_get_time() - read_start_us) / 1000);
+                if (pacer.Update(true, elapsed_ms)) {
+                    if (!throttle_logged) {
+                        throttle_logged = true;
+                        ESP_LOGW(TAG, "Audio input returned faster than real time; throttling to protect AFE fetch");
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(1));
+                } else {
+                    throttle_logged = false;
+                }
                 continue;
             }
+            pacer.Update(false, static_cast<uint32_t>((esp_timer_get_time() - read_start_us) / 1000));
+            throttle_logged = false;
         }
 
         // Read timeout/error should not terminate the input task.
