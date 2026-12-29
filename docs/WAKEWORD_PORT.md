@@ -15,17 +15,17 @@
 | --- | --- |
 | 参考项目 | `H:/PI/xiaozhi_esp32-s3-lcd20-261104` |
 | 参考提交 | `070292d`、`2ed506e`、`e7b48a5`、`31f55c1`、`f32900b`、`6841deb` |
-| 当前项目基线 | `esp32s3-lcd-ui`，ESP-SR 2.4.7，ESP-IDF 5.5.5 |
+| 当前项目基线 | `esp32s3-lcd-ui`，ESP-SR 2.4.7，ESP-IDF 5.5.5；已 rebase 到 `origin/main` `6830822`（含 AFE 防卡死与看门狗） |
 | 目标运行 | ESP32-S3 + Quad PSRAM 8 MB + 16 MB Flash + ST7735 128×160 |
 
 ## 里程碑节点
 
 | 节点 | 内容 | 提交 |
 | --- | --- | --- |
-| M1 | 禁用云端 OTA 与 MCP 固件升级；板级切 MultiNet/mn7_cn，默认 `ni hao xiao zhi` / `你好小智` / 阈值 20% | `a57476f` |
-| M2 | 核心：NVS 词条持久化、注册状态、引擎感知阈值 `[0.05,0.99]`、MultiNet 运行时阈值下发 | `a57476f` |
-| M3 | 管理页：`/api/status` 新字段、`/api/settings` 全量校验/NVS/延迟重启、唤醒词卡片保存并重启 | `86ce295` |
-| M4 | 待机页 128×160 紧凑底栏显示唤醒词与注册状态（失败红色，含短错误词） | `1990a9e` |
+| M1 | 禁用云端 OTA 与 MCP 固件升级；板级切 MultiNet/mn7_cn，默认 `ni hao xiao zhi` / `你好小智` / 阈值 20% | `12d43be` |
+| M2 | 核心：NVS 词条持久化、注册状态、引擎感知阈值 `[0.05,0.99]`、MultiNet 运行时阈值下发 | `12d43be` |
+| M3 | 管理页：`/api/status` 新字段、`/api/settings` 全量校验/NVS/延迟重启、唤醒词卡片保存并重启 | `b7c598b` |
+| M4 | 待机页 128×160 紧凑底栏显示唤醒词与注册状态（失败红色，含短错误词） | `9c921c4` |
 | 验证 | 主机测试、固件构建、真机 COM7 烧录、接口/日志/阈值与持久化验证（人声唤醒待现场确认） | 见下 |
 
 ## 主要修改文件
@@ -66,13 +66,13 @@
 
 ### 主机测试
 
-- `python -m unittest discover -s scripts/tests`：17 tests OK（含 `test_target_and_board_defaults_are_the_supported_configuration` 更新后）
+- `python -m unittest discover -s scripts/tests`：19 tests OK，2 项主机 C++ 测试因无本机 C++ 编译器 skipped（含 `test_target_and_board_defaults_are_the_supported_configuration` 更新后）
 - `node --check main/web/ui/app.js`：语法通过
 
 ### 固件构建
 
 - 构建命令：`python scripts/build.py esp32s3-lcd-ui --name esp32s3-lcd-ui`（IDF 5.5.5）
-- 产物大小：`xiaozhi.bin` 3,173,408 B（0x306c20，app 分区余 23%）；
+- 产物大小：`xiaozhi.bin` 3,176,832 B（0x307980，app 分区余 23%）；
   `generated_assets.bin` 3,605,230 B；`merged-binary.bin` 11,993,838 B
 - `sdkconfig`：`CONFIG_USE_CUSTOM_WAKE_WORD=y`、`CONFIG_SR_MN_CN_MULTINET7_QUANT=y`、
   `CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS` 未设置、`CONFIG_CUSTOM_WAKE_WORD="ni hao xiao zhi"`、
