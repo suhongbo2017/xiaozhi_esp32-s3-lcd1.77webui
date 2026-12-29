@@ -9,10 +9,10 @@ http://192.168.1.100/
 
 - 静态页面：`GET /`、`GET /style.css`、`GET /app.js`（由 `main/web/ui/` 内嵌）。
 - API 响应除 `/api/log`（纯文本）和 `/api/image`（JPEG）外都是 JSON。
-- **多数错误只通过 JSON `ok:false` 表达，HTTP 状态码仍是 200**；只有 `/api/image` 在图片校验
-  失败时显式返回 `400 Bad Request`，读取不到图片时返回 404/500。
-- 请求体上限：`/api/settings` 和 `/api/gpio` 只读 1023 字节，`/api/assets` 只读 511 字节；超长会被
-  截断并可能返回 `bad json`。
+- `/api/settings` 失败时返回 400/413/500 JSON（含 `error` 代码和 `message`），其它接口多数错误只
+  通过 JSON `ok:false` 表达；`/api/image` 图片校验失败返回 400，读取不到图片返回 404/500。
+- 请求体上限：`/api/settings` 为 4095 字节（超长返回 413 `body_too_large`），`/api/gpio` 只读
+  1023 字节，`/api/assets` 只读 511 字节。
 - 示例是单行 curl，bash 与 Windows `cmd.exe` 通用。Windows PowerShell 5.1 的 `curl` 可能是
   `Invoke-WebRequest` 别名，请改用 `curl.exe`。
 
@@ -49,7 +49,7 @@ curl http://192.168.1.100/api/status
 ```json
 {
   "board": "esp32s3-lcd-ui",
-  "version": "esp32s3-lcd-ui/2.4.2",
+  "version": "esp32s3-lcd-ui/2.4.3",
   "mac": "AA:BB:CC:DD:EE:FF",
   "theme": "dark",
   "brightness": 80,
@@ -59,8 +59,14 @@ curl http://192.168.1.100/api/status
   "led_supported": false,
   "last_reset": "power_on",
   "wake_enabled": 1,
-  "wake_threshold": 50,
-  "wake_words": "你好小智",
+  "wake_threshold": 20,
+  "wake_pinyin": "ni hao xiao zhi",
+  "wake_display": "你好小智",
+  "wake_registration_state": "registered",
+  "wake_registration_error": 0,
+  "wake_registration_error_name": "ESP_OK",
+  "wake_registered_command": "ni hao xiao zhi",
+  "wake_words": "",
   "standby": 1,
   "standby_city": "上海",
   "standby_symbols": "usIXIC,usINX,sh000001"
@@ -72,7 +78,7 @@ curl http://192.168.1.100/api/status
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `board` | string | `BOARD_NAME`，本板为 `esp32s3-lcd-ui` |
-| `version` | string | `BOARD_NAME/应用版本`，版本来自 `CMakeLists.txt` 的 `PROJECT_VER`（2.4.2） |
+| `version` | string | `BOARD_NAME/应用版本`，版本来自 `CMakeLists.txt` 的 `PROJECT_VER`（2.4.3） |
 | `mac` | string | 设备 MAC |
 | `theme` | string | `dark` / `light` |
 | `brightness` | number | 默认 80；本板无背光控制，固定 80 |
@@ -82,8 +88,14 @@ curl http://192.168.1.100/api/status
 | `led_supported` | bool | 固定 `false`（本板无板载可控 LED） |
 | `last_reset` | string | `esp_reset_reason()`：`unknown`/`power_on`/`ext`/`sw`/`panic`/`int_wdt`/`task_wdt`/`wdt`/`deepsleep`/`brownout`/`sdio` |
 | `wake_enabled` | number | `1` 开启唤醒词检测，`0` 关闭 |
-| `wake_threshold` | number | 唤醒阈值 ×100 的整数（页面显示 0.50 等） |
-| `wake_words` | string | 当前唤醒词，多个用 ` / ` 分隔 |
+| `wake_threshold` | number | 当前生效阈值 ×100 的整数。MultiNet 默认 20，范围 `[5,99]`（管理页滑块 10–99）；WakeNet `[40,99]` |
+| `wake_pinyin` | string | 生效中的 MultiNet 拼音词条（NVS `wake/pinyin` 优先，空则回退 `CONFIG_CUSTOM_WAKE_WORD`） |
+| `wake_display` | string | 生效中的中文显示名（NVS `wake/display` 优先，空则回退 `CONFIG_CUSTOM_WAKE_WORD_DISPLAY`） |
+| `wake_registration_state` | string | MultiNet 注册结果：`registered` / `failed` / `uninitialized` |
+| `wake_registration_error` | number | 最近一次注册失败的 `esp_err_t`（成功/未注册为 0） |
+| `wake_registration_error_name` | string | 上述错误码名称（`esp_err_to_name`） |
+| `wake_registered_command` | string | 已注册的唤醒词条（WakeNet 为内置词列表） |
+| `wake_words` | string | 引擎内置唤醒词列表，多个用 ` / ` 分隔（MultiNet 下通常为空） |
 | `standby` | number | `1` 启用待机页 |
 | `standby_city` | string | 待机页城市 |
 | `standby_symbols` | string | 指数/个股代码，逗号分隔 |
@@ -115,8 +127,11 @@ curl -X POST http://192.168.1.100/api/settings -H "Content-Type: application/jso
 | `volume` | number | 输出音量，写入 NVS `audio/output_volume` |
 | `duck` | number | 音乐压低百分比，写入 NVS `music/duck_volume_percent` |
 | `api` | string | 音乐/股票服务地址，长度必须 >7；写入后 `MusicApiClient::Reload()` |
-| `wake_enabled` | number | `0` 关闭，非 0 开启 |
-| `wake_threshold` | number | 阈值 ×100；固件按 `/100.0` 应用（页面范围 40–99） |
+| `wake_enabled` | number | `0` 关闭，非 0 开启；立即生效 |
+| `wake_pinyin` | string | MultiNet 拼音词条，`^[a-z]+( [a-z]+)*$`，最长 3999 字节 |
+| `wake_display` | string | 唤醒后发给服务器的显示名，合法 UTF-8，1–32 字节 |
+| `wake_threshold` | number | 整数百分比 1–99；MultiNet 夹取到 `[5,99]`，WakeNet 夹取到 `[40,99]`（管理页滑块 10–99）。单独发送时立即应用并写 NVS |
+| 三者同时发送 | — | `wake_pinyin` + `wake_display` + `wake_threshold` 为“全量唤醒词配置”：全部校验通过后一次写入 NVS `wake/{pinyin,display,threshold}`，返回 `{"ok":true,"reboot":true,...}`，约 0.5 秒后重启；任一字段非法返回 400，不写 NVS、不重启 |
 | `standby` | number | `0` 关闭，非 0 开启待机页 |
 | `standby_city` | string | 非空才更新 |
 | `standby_symbols` | string | 非空才更新，逗号分隔 |
@@ -128,21 +143,27 @@ curl -X POST http://192.168.1.100/api/settings -H "Content-Type: application/jso
 {"ok":true}
 ```
 
-错误返回：
+错误返回示例：
 
 ```json
-{"ok":false,"error":"empty body"}
+{"ok":false,"error":"invalid_wake_pinyin","message":"wake_pinyin must match ^[a-z]+( [a-z]+)*$: ..."}
+{"ok":false,"error":"invalid_wake_display","message":"wake_display must be valid UTF-8 ..."}
+{"ok":false,"error":"invalid_wake_threshold","message":"wake_threshold must be an integer percent in [1,99], got 0"}
+{"ok":false,"error":"nvs_write_failed","message":"failed to write namespace 'wake': ESP_OK"}
+{"ok":false,"error":"body_too_large","message":"settings body exceeds 4095 bytes"}
+{"ok":false,"error":"bad_json","message":"request body is not valid JSON"}
 ```
 
-```json
-{"ok":false,"error":"bad json"}
-```
+常见错误码：`empty_body`、`bad_json`、`bad_request`、`body_too_large`、`invalid_wake_pinyin`、
+`invalid_wake_display`、`invalid_wake_threshold`、`nvs_write_failed`。
 
 说明：
 
 - 所有字段都合法时即使没有任何字段被应用也返回 `{"ok":true}`。
 - 未列出的字段被忽略。
 - `api` 需要包含协议，实际使用 `http://host:port` 形式。
+- 改唤醒词拼音/显示名需要重启生效；保存后重启由固件独立任务执行（约 500 ms），管理页约 9 秒后重新加载。
+- 唤醒词阈值按当前引擎夹取，日志输出 `wake threshold requested ... applied ... (engine=..., clamp=[...])`。
 
 ---
 

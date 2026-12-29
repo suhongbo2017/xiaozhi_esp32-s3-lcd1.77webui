@@ -30,7 +30,8 @@
 ## 功能
 
 - 语音对话：WebSocket / MQTT-UDP 双协议，AFE 唤醒 + VAD，麦克风上行、TTS 下行
-- 语音唤醒词：**你好小智**（`CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS`，ESP-SR WN9）
+- 语音唤醒词：ESP-SR MultiNet（`CONFIG_USE_CUSTOM_WAKE_WORD` + `mn7_cn`），默认 **你好小智**
+  （`ni hao xiao zhi`，阈值 20%），管理页可改拼音词条/显示名/阈值并保存重启
 - MCP 工具：设备状态、音量、屏幕主题、音乐、股票、GPIO 开关与定时等
 - 自定义 GPIO 开关：管理页配置名称/引脚/触发电平/上电状态，支持语音与 HTTP 控制
 - GPIO 定时：`delay_seconds` 秒后执行，支持查询/取消；覆盖已有定时必须确认
@@ -39,7 +40,8 @@
 - 股票行情：小屏自选行情页（128×160 下显示 2 行）
 - 屏幕 UI：待机页、二维码页、微信气泡聊天、紧凑版式（`CONFIG_LCD_UI_COMPACT`）
 - Web 管理页：`http://<设备IP>/`（**80 端口**），可配置显示/图片/声音/GPIO/系统诊断
-- OTA 升级与 assets 分区在线资源更新
+- 云端 OTA 固件升级已禁用（`CONFIG_DISABLE_APP_OTA`），固件升级只走 USB 本地烧录/网页烧录；
+  `CONFIG_OTA_URL` 仍用于激活、MQTT/WebSocket 配置与校时；assets 资源包仍可由管理页在线更新
 - BOOT 键交互：单击对话/打断音乐、双击显示或隐藏管理页二维码、长按停止音乐
 
 ## 硬件规格
@@ -165,6 +167,11 @@ idf.py merge-bin
 
 USB 连接开发板，确认串口（Windows 例如 `COM5`，Linux 例如 `/dev/ttyACM0`）。
 
+> 本仓库固件已禁用云端 OTA（`CONFIG_DISABLE_APP_OTA=y`，MCP `self.upgrade_firmware` 工具已移除），
+> 升级只走下面的 USB 烧录或“网页烧录”章节的 ESP Web Tools 页面。
+> 切换到 MultiNet 唤醒词后，`xiaozhi.bin` 与 `generated_assets.bin`（含 `mn7_cn` 模型）必须一起更新：
+> 本地网页烧录 manifest 已同时包含两者；手工 esptool 烧录时不要只写 `0x20000`。
+
 ### 常规整机烧录
 
 ```sh
@@ -225,7 +232,8 @@ python -m esptool -p COM5 -b 460800 --before default_reset --after hard_reset wr
 | ota_1 | app/ota_1 | 0x410000 | 0x3f0000（4 MB） |
 | assets | data/spiffs | **0x800000** | 8 MB |
 
-OTA 时写入非活动 `ota_x` 分区；assets 分区存放字体、表情、音效与语言资源，可由 OTA/管理页更新。
+云端 OTA 已禁用（`CONFIG_DISABLE_APP_OTA=y`），固件只通过 USB 网页烧录/esptool 本地更新；
+`ota_1` 仅作 `AssetOta` 资源包暂存区。assets 分区存放字体、表情、音效与语言资源，可由管理页资源包更新。
 assets 分区最后 1 MB 预留给用户开机图/待机背景图/聊天背景图，资源包热更新只擦除 assets.bin
 实际占用的扇区，不会动这块用户区。
 
@@ -271,7 +279,7 @@ http://<设备IP>/
 | --- | --- |
 | **屏幕** | 主题（深色/浅色）、屏幕亮度滑块（本板无背光控制，不生效）、聊天样式（微信浅色/微信深色/iMessage/极简）、待机页开关、城市、指数/个股代码、240×320 网页模拟预览 |
 | **图片** | 开机图、待机背景图、聊天背景图（选择/裁切/上传/清除）；字体+表情资源包（a20_e64 / a16_e32 / a30_e64）在线应用并自动重启 |
-| **声音** | 输出音量、音乐播放时压低到的百分比、唤醒词检测开关、唤醒灵敏度（40–99，越小越易唤醒） |
+| **声音** | 输出音量、音乐播放时压低到的百分比、唤醒词检测开关、唤醒词拼音词条/中文显示名/注册状态、灵敏度滑块（10–99，越小越易唤醒）与“保存并重启”；改词条后约 8 秒重启生效 |
 | **控制** | “我的开关”列表（状态、触发电平、上电状态、剩余定时）、单路定时输入（1–86400 秒后翻转）、新增/删除开关、已占用引脚说明 |
 | **系统** | 音乐服务地址、设备状态键值、诊断按钮（二维码显示到屏幕、预览聊天气泡、MCP 工具、最近日志）、重启设备 |
 
@@ -400,7 +408,7 @@ curl http://192.168.1.100/api/gpio
 
 ```text
 .
-├── CMakeLists.txt                  # 项目版本 2.4.2
+├── CMakeLists.txt                  # 项目版本 2.4.3
 ├── README.md
 ├── LICENSE
 ├── docs/

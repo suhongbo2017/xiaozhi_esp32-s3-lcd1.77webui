@@ -1,7 +1,43 @@
 # 变更记录
 
-本记录按 `git log` 的真实提交整理，覆盖仓库首个提交 `130933b` 到当前固件提交 `4e5cee3`。
-本次仅补全 Markdown 文档，不改变固件行为，因此不单列提交。
+本记录按 `git log` 的真实提交整理，覆盖仓库首个提交 `130933b` 到当前固件提交 `2.4.3`。
+`2.4.2` 之前的文档补全不单列提交。唤醒词移植的完整节点与真机验证记录见
+[`docs/WAKEWORD_PORT.md`](WAKEWORD_PORT.md)。
+
+## 2026-12-29
+
+### Added
+
+- `a57476f` **MultiNet 自定义唤醒词**：板级构建切到 `CONFIG_USE_CUSTOM_WAKE_WORD=y` +
+  `CONFIG_SR_MN_CN_MULTINET7_QUANT=y`（默认 `ni hao xiao zhi` / `你好小智` / 20%）；新增
+  `wake_threshold.h` 按引擎夹取阈值（MultiNet `[0.05,0.99]`）；`custom_wake_word` 从 NVS
+  `wake/{pinyin,display,threshold}` 读取词条并记录注册状态；`AfeAudioEngine` 支持 MultiNet
+  运行时阈值下发；`Application` 暴露引擎类型与注册结果；版本升至 `2.4.3`。
+- `86ce295` **管理页唤醒词配置**：`/api/status` 返回 `wake_pinyin`/`wake_display`/
+  `wake_registration_*`；`/api/settings` 全量校验拼音/显示名/阈值后写 NVS 并延迟重启，
+  请求体上限 4095 字节（413）；页面声音卡片新增拼音/显示名/注册状态/滑块 10–99/保存并重启。
+- `1990a9e` **待机页唤醒状态**：128×160 紧凑底栏显示当前唤醒词或注册失败原因，每秒轮询、
+  变化时才刷新 LVGL。
+
+### Changed
+
+- `a57476f` **禁用云端固件升级**：新增 `CONFIG_DISABLE_APP_OTA`（板级默认开启），`Ota::CheckVersion`
+  仍解析激活/MQTT/WebSocket/时间配置但强制 `has_new_version_=false`，`Ota::Upgrade` 直接拒绝；
+  移除 MCP `self.upgrade_firmware` 工具与开机自动升级调用。固件升级只保留本地 USB / 网页烧录，
+  `CONFIG_OTA_URL` 保留用于激活与配置。
+- `a57476f` 构建与测试：`sdkconfig.defaults.esp32s3`、板级 `sdkconfig.defaults` 同步默认开关；
+  更新主机测试断言默认配置为 MultiNet/OTA off。
+- `86ce295` 文档：`docs/HTTP_API.md` 更新状态字段、设置字段、错误码与请求体限制；`README.md`
+  更新唤醒词、管理页与本地烧录说明。
+
+### Verified
+
+- 主机测试 17 项通过；固件构建成功（`xiaozhi.bin` 3,173,408 B，`generated_assets.bin` 3,605,230 B，
+  `merged-binary.bin` 11,993,838 B）。
+- COM7 真机仅刷 `0x20000` 与 `0x800000`：启动加载 `mn7_cn`，`detector: MultiNet`，默认词条注册成功；
+  非法输入全部 400 且不重启；阈值 1 被夹到 5；改词 `xiao tu dou / 小土豆 / 25` 重启后从 NVS 加载并注册，
+  恢复默认词条再次验证通过。
+- 限制：真实人声唤醒与 128×160 待机页目视未自动化验证，见 `WAKEWORD_PORT.md`。
 
 ## 2026-12-14
 
