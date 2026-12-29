@@ -1,3 +1,4 @@
+#include "sdkconfig.h"
 #include "ota.h"
 #include "http_compat.h"
 #include "system_info.h"
@@ -237,6 +238,16 @@ esp_err_t Ota::CheckVersion() {
                 has_new_version_ = true;
             }
         }
+#if CONFIG_DISABLE_APP_OTA
+        /* OTA_URL still supplies activation, MQTT/WebSocket and time config.
+         * Only the firmware download decision is suppressed; lookups above are
+         * kept for diagnostics, then cleared (including the force=1 path). */
+        if (cJSON_IsString(version)) {
+            ESP_LOGI(TAG, "OTA update disabled by CONFIG_DISABLE_APP_OTA, ignoring firmware version %s",
+                     firmware_version_.c_str());
+        }
+        has_new_version_ = false;
+#endif
     } else {
         ESP_LOGW(TAG, "No firmware section found!");
     }
@@ -266,6 +277,12 @@ void Ota::MarkCurrentVersionValid() {
 }
 
 bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progress, size_t speed)> callback) {
+#if CONFIG_DISABLE_APP_OTA
+    (void)firmware_url;
+    (void)callback;
+    ESP_LOGW(TAG, "Firmware upgrade disabled; use local USB flashing");
+    return false;
+#else
     ESP_LOGI(TAG, "Upgrading firmware from %s", firmware_url.c_str());
     esp_ota_handle_t update_handle = 0;
     auto update_partition = esp_ota_get_next_update_partition(NULL);
@@ -388,6 +405,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
 
     ESP_LOGI(TAG, "Firmware upgrade successful");
     return true;
+#endif  /* CONFIG_DISABLE_APP_OTA */
 }
 
 bool Ota::StartUpgrade(std::function<void(int progress, size_t speed)> callback) {

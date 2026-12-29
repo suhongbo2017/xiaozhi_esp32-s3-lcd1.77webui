@@ -145,7 +145,12 @@ class DefaultsTests(unittest.TestCase):
 
     def test_target_and_board_defaults_are_the_supported_configuration(self):
         target_defaults = read_defaults(ROOT / "sdkconfig.defaults.esp32s3")
-        self.assertEqual(target_defaults["CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS"], "y")
+        self.assertEqual(target_defaults["CONFIG_USE_CUSTOM_WAKE_WORD"], "y")
+        self.assertEqual(target_defaults["CONFIG_SR_MN_CN_MULTINET7_QUANT"], "y")
+        self.assertEqual(target_defaults["CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS"], "n")
+        self.assertEqual(target_defaults["CONFIG_CUSTOM_WAKE_WORD"], '"ni hao xiao zhi"')
+        self.assertEqual(target_defaults["CONFIG_CUSTOM_WAKE_WORD_DISPLAY"], '"你好小智"')
+        self.assertEqual(target_defaults["CONFIG_CUSTOM_WAKE_WORD_THRESHOLD"], "20")
 
         board_defaults = read_defaults(
             ROOT / "main/boards" / BOARD / "sdkconfig.defaults"
@@ -156,6 +161,7 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(board_defaults["CONFIG_USE_WECHAT_MESSAGE_STYLE"], "y")
         self.assertEqual(board_defaults["CONFIG_SPIRAM_MODE_QUAD"], "y")
         self.assertEqual(board_defaults["CONFIG_SPIRAM_SPEED_80M"], "y")
+        self.assertEqual(board_defaults["CONFIG_DISABLE_APP_OTA"], "y")
 
 
 class SelectionTests(unittest.TestCase):

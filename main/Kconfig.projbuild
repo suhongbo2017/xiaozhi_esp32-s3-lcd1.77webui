@@ -6,6 +6,15 @@ config OTA_URL
     help
         The application will access this URL to check for new firmwares and server address.
 
+config DISABLE_APP_OTA
+    bool "Disable cloud firmware upgrade"
+    default n
+    help
+        Keep querying OTA_URL for activation, MQTT/WebSocket and server time
+        configuration, but ignore the firmware section and never download or
+        install firmware from the cloud. Firmware updates are performed by
+        local USB flashing (esptool or the web flasher page).
+
 config MUSIC_DUCK_VOLUME_PERCENT
     int "Duck output volume while music plays (percent of current volume)"
     range 0 100

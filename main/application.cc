@@ -1,4 +1,5 @@
 #include "application.h"
+#include "sdkconfig.h"
 #include "assets.h"
 #include "assets/lang_config.h"
 #include "audio_codec.h"
@@ -82,17 +83,20 @@ void Application::SetWakeWordEnabled(bool enabled) {
     ESP_LOGI(TAG, "wake word %s", enabled ? "enabled" : "disabled");
 }
 
+float Application::ClampWakeWordThreshold(float threshold) const {
+    const WakeThresholdRange range = WakeThresholdRangeFor(WakeWordEngine());
+    return ClampWakeThreshold(threshold, range.min, range.max);
+}
+
 bool Application::SetWakeWordThreshold(float threshold) {
-    if (threshold < 0.4f) {
-        threshold = 0.4f;
-    }
-    if (threshold > 0.99f) {
-        threshold = 0.99f;
-    }
-    wake_word_threshold_ = threshold;
-    Settings("wake", true).SetInt("threshold", (int)(threshold * 100 + 0.5f));
-    bool ok = audio_service_.SetWakeWordThreshold(threshold);
-    ESP_LOGI(TAG, "wake word threshold -> %.2f (%s)", threshold, ok ? "applied" : "pending");
+    const WakeWordEngineKind engine = WakeWordEngine();
+    const WakeThresholdRange range = WakeThresholdRangeFor(engine);
+    const float applied = ClampWakeThreshold(threshold, range.min, range.max);
+    wake_word_threshold_ = applied;
+    Settings("wake", true).SetInt("threshold", (int)(applied * 100 + 0.5f));
+    bool ok = audio_service_.SetWakeWordThreshold(applied);
+    ESP_LOGI(TAG, "wake threshold requested %.2f applied %.2f (engine=%s, clamp=[%.2f,%.2f])",
+             threshold, applied, WakeWordEngineName(engine), range.min, range.max);
     return ok;
 }
 
@@ -111,7 +115,13 @@ void Application::Initialize() {
     {
         Settings wake_settings("wake", false);
         wake_word_enabled_ = wake_settings.GetInt("enabled", 1) != 0;
-        wake_word_threshold_ = wake_settings.GetInt("threshold", 50) / 100.0f;
+        int32_t default_threshold_pct = 50;
+#if CONFIG_USE_CUSTOM_WAKE_WORD
+        /* MultiNet: the Kconfig value is also what the asset builder bakes into
+         * assets/index.json as the runtime default, so keep them identical. */
+        default_threshold_pct = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD;
+#endif
+        wake_word_threshold_ = wake_settings.GetInt("threshold", default_threshold_pct) / 100.0f;
         ESP_LOGI(TAG, "wake word: enabled=%d threshold=%.2f", (int)wake_word_enabled_,
                  wake_word_threshold_);
     }
@@ -561,12 +571,14 @@ void Application::CheckNewVersion() {
         retry_count = 0;
         retry_delay = 10;  // Reset retry delay
 
+#if !CONFIG_DISABLE_APP_OTA
         if (ota_->HasNewVersion()) {
             if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
                 return;  // This line will never be reached after reboot
             }
             // If upgrade failed, continue to normal operation
         }
+#endif
 
         // No new version, mark the current version as valid
         ota_->MarkCurrentVersionValid();
@@ -1516,6 +1528,12 @@ void Application::Reboot() {
 }
 
 bool Application::UpgradeFirmware(const std::string& url, const std::string& version) {
+#if CONFIG_DISABLE_APP_OTA
+    (void)url;
+    (void)version;
+    ESP_LOGW(TAG, "Firmware upgrade disabled; use local USB flashing");
+    return false;
+#else
     // OTA blocks its caller for minutes; it may run on the main task when
     // triggered from MCP, so do not let the main-channel health check fire.
     AppWatchdogSuspendGuard watchdog_guard;
@@ -1575,6 +1593,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
         Reboot();
         return true;
     }
+#endif  /* CONFIG_DISABLE_APP_OTA */
 }
 
 void Application::WakeWordInvoke(const std::string& wake_word) {
