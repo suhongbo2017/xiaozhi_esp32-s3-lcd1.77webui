@@ -16,7 +16,7 @@ bool StandbyPage::visible() const { return false; }
 void StandbyPage::SetClock(const char*, const char*) {}
 void StandbyPage::SetWeather(const Weather&) {}
 void StandbyPage::SetStocks(const std::vector<StockItem>&) {}
-void StandbyPage::SetHint(const char*) {}
+void StandbyPage::SetWakeInfo(const char*, const char*, int, const char*) {}
 void StandbyPage::SetBackground(const lv_image_dsc_t*) {}
 
 #else /* HAVE_LVGL */
@@ -209,8 +209,9 @@ void StandbyPage::CreateIfNeeded() {
     hint_label_ = CreateLabel(root_, TextFont(display_), kAccent);
     lv_obj_set_width(hint_label_, w);
     lv_obj_set_style_text_align(hint_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(hint_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_pos(hint_label_, 0, h - kHintBottom);
-    lv_label_set_text(hint_label_, kCompact ? "说“你好小智”" : "说“你好小智”开始对话");
+    lv_label_set_text(hint_label_, "");
 
     /* 倒计时占用底部提示行的位置；有定时时隐藏提示，无定时时恢复 */
     countdown_label_ = GpioTimerCountdown::Register(root_, LV_ALIGN_TOP_LEFT, 0, h - kHintBottom, w,
@@ -377,14 +378,38 @@ void StandbyPage::SetBackground(const lv_image_dsc_t* dsc) {
     lv_obj_move_background(bg_image_);
 }
 
-void StandbyPage::SetHint(const char* hint) {
-    if (display_ == nullptr || root_ == nullptr || hint == nullptr) {
+void StandbyPage::SetWakeInfo(const char* display, const char* pinyin, int state,
+                              const char* error) {
+    (void)pinyin;   /* 128x160 一行放不下中文名 + 拼音，管理页仍显示拼音 */
+    if (display_ == nullptr || root_ == nullptr || hint_label_ == nullptr) {
         return;
     }
-    DisplayLockGuard lock(display_);
-    if (hint_label_ != nullptr) {
-        lv_label_set_text(hint_label_, hint);
+    std::string text;
+    uint32_t color = kAccent;
+    if (state == 2) {   /* failed */
+        color = kUp;
+        text = "注册失败";
+        if (error != nullptr && error[0] != '\0') {
+            text += "：";
+            text += error;
+        }
+    } else if (state == 1) {   /* registered */
+        if (display != nullptr && display[0] != '\0') {
+            text = std::string("说“") + display + "”";
+        } else {
+            text = "已注册";
+        }
+    } else {   /* uninitialized */
+        color = kDim;
+        if (display != nullptr && display[0] != '\0') {
+            text = std::string("说“") + display + "”";
+        } else {
+            text = "唤醒词加载中…";
+        }
     }
+    DisplayLockGuard lock(display_);
+    lv_label_set_text(hint_label_, text.c_str());
+    lv_obj_set_style_text_color(hint_label_, lv_color_hex(color), 0);
 }
 
 #endif /* HAVE_LVGL */

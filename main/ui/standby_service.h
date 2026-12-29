@@ -52,6 +52,8 @@ private:
     void LoadConfig();
     static void TaskEntry(void* arg);
     void Tick();
+    /** 轮询唤醒词注册结果；只在文本/状态变化时写 LVGL（页面不可见时安全） */
+    void RefreshWakeInfo(uint32_t now_s);
 
     Display* display_ = nullptr;
     std::atomic<bool> idle_{false};
@@ -66,6 +68,18 @@ private:
     StandbyPage::Weather last_weather_;
     std::vector<StandbyPage::StockItem> last_stocks_;
     bool have_weather_ = false;
+
+    /* 唤醒词面板：NVS wake/{display,pinyin} 只在启动/命令词变化时读一次，
+     * 注册状态每秒轮询 Application::WakeWordRegistration()；缓存上次下发值。 */
+    std::string wake_display_config_;
+    std::string wake_pinyin_config_;
+    std::string wake_command_seen_;
+    std::string shown_wake_display_;
+    std::string shown_wake_pinyin_;
+    std::string shown_wake_error_;
+    int shown_wake_state_ = -1;
+    bool wake_config_loaded_ = false;
+    uint32_t wake_poll_s_ = 0;
 };
 
 #endif  // STANDBY_SERVICE_H

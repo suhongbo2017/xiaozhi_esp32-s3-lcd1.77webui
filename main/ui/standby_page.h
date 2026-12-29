@@ -59,7 +59,12 @@ public:
     void SetClock(const char* hhmm, const char* date_line);
     void SetWeather(const Weather& weather);
     void SetStocks(const std::vector<StockItem>& stocks);
-    void SetHint(const char* hint);
+    /**
+     * 当前唤醒词与注册状态（页面底部一行）。
+     * display 为空时使用默认提示；state: 0=未初始化 1=已注册 2=失败；
+     * error 仅在 state==2 时显示（短错误词）。128x160 紧凑版不显示拼音。
+     */
+    void SetWakeInfo(const char* display, const char* pinyin, int state, const char* error);
 
     /** 背景图（RGB565，已解码）：传 nullptr 恢复渐变底色 */
     void SetBackground(const lv_image_dsc_t* dsc);
