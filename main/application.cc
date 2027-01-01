@@ -7,6 +7,7 @@
 #include "display.h"
 #include "mcp_server.h"
 #include "device/gpio_control.h"
+#include "device/aht25.h"
 #include "market/stock_tools.h"
 #include "ui/standby_service.h"
 #include "ui/user_image.h"
@@ -183,6 +184,27 @@ void Application::Initialize() {
     GpioControl::GetInstance().Initialize();
     GpioControl::GetInstance().RegisterMcpTools();
     GpioControl::GetInstance().RebuildPerDeviceTools();
+
+    /* AHT25 温湿度传感器：让大模型能回答“现在多少度/湿度多少” */
+    mcp_server.AddTool(
+        "self.sensor.get_temp_humi",
+        "读取设备所在环境的当前温度和相对湿度（AHT25 传感器）。"
+        "用户问现在多少度、室内温度、湿度、热不热、干不干等问题时调用本工具。",
+        PropertyList(),
+        [](const PropertyList&) -> ReturnValue {
+            auto& aht = Aht25::GetInstance();
+            if (!aht.IsAvailable()) {
+                return std::string("未检测到 AHT25 温湿度传感器。");
+            }
+            float temperature = 0.0f;
+            float humidity = 0.0f;
+            if (!aht.Read(&temperature, &humidity)) {
+                return std::string("读取温湿度失败，请稍后再试。");
+            }
+            char buf[96];
+            snprintf(buf, sizeof(buf), "当前室温 %.1f°C，相对湿度 %.0f%%", temperature, humidity);
+            return std::string(buf);
+        });
 
     /* 二维码：把管理页地址显示到屏幕（微信/相机扫一扫） */
     QrPageRegisterMcpTool();
