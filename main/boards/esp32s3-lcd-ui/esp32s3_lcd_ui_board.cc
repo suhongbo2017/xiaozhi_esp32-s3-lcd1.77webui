@@ -24,6 +24,7 @@
 #include "led/single_led.h"
 #include "music/music_player.h"
 #include "ui/qr_page.h"
+#include "device/aht25.h"
 
 #include <memory>
 #include <string>
@@ -94,6 +95,10 @@ private:
             ESP_LOGW(TAG, "ES8311 not found at 0x18/0x30; falling back to NS4168 + PDM mic "
                           "(NoAudioCodecSimplexPdm)");
         }
+
+        /* AHT25 温湿度传感器复用同一条 I2C 总线：SDA=GPIO1, SCL=GPIO2, 地址 0x38。
+         * 不存在时只打警告，不影响启动与其它功能。 */
+        Aht25::GetInstance().Initialize(i2c_bus_);
     }
 
     void InitializeSpi() {

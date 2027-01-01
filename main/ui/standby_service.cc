@@ -1,6 +1,7 @@
 #include "standby_service.h"
 
 #include "application.h"
+#include "device/aht25.h"
 #include "standby_page.h"
 #include "qr_page.h"
 #include "user_image.h"
@@ -18,6 +19,7 @@
 
 #include <cJSON.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -251,6 +253,40 @@ void StandbyService::RefreshWakeInfo(uint32_t now_s) {
 #endif
 }
 
+void StandbyService::RefreshEnvironment(uint32_t now_s) {
+    auto& aht = Aht25::GetInstance();
+    if (!aht.IsAvailable()) {
+        return;
+    }
+    if (env_poll_s_ != 0 && now_s - env_poll_s_ < 5) {
+        return;
+    }
+    env_poll_s_ = now_s;
+
+    float temperature = 0.0f;
+    float humidity = 0.0f;
+    if (!aht.Read(&temperature, &humidity)) {
+        if (!env_failure_logged_) {
+            ESP_LOGW(TAG, "AHT25 read failed; keeping network weather if available");
+            env_failure_logged_ = true;
+        }
+        return;
+    }
+    env_failure_logged_ = false;
+    const bool changed = !have_local_env_ ||
+                         std::fabs(temperature - local_temperature_) >= 0.2f ||
+                         std::fabs(humidity - local_humidity_) >= 1.0f;
+    have_local_env_ = true;
+    local_temperature_ = temperature;
+    local_humidity_ = humidity;
+    if (changed) {
+        ESP_LOGI(TAG, "AHT25: %.1f°C, %.0f%%RH", temperature, humidity);
+        if (g_page) {
+            g_page->SetEnvironment(temperature, humidity, true);
+        }
+    }
+}
+
 void StandbyService::Tick() {
     uint32_t last_clock_s = 0;
     char last_hhmm[16] = "";
@@ -276,6 +312,10 @@ void StandbyService::Tick() {
                 if (!last_stocks_.empty()) {
                     g_page->SetStocks(last_stocks_);
                 }
+                if (have_local_env_) {
+                    g_page->SetEnvironment(local_temperature_, local_humidity_, true);
+                }
+                RefreshEnvironment(now_s);
                 ReloadBackground();
                 if (g_last_fetch_s == 0) {
                     dirty_ = true;
@@ -289,6 +329,8 @@ void StandbyService::Tick() {
             /* 唤醒词/注册状态：音频服务注册可能晚于页面创建，每秒对比一次，
              * 只有文本或状态变化时才写 LVGL。 */
             RefreshWakeInfo(now_s);
+            /* 本机 AHT25：每 5 秒触发一次测量（约 85ms），显示在天气行。 */
+            RefreshEnvironment(now_s);
 
             /* 时钟：每秒刷新（只在文本变化时写 LVGL 也无妨，开销很小） */
             if (now_s != last_clock_s) {

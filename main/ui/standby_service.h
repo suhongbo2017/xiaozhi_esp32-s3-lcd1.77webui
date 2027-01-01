@@ -54,6 +54,8 @@ private:
     void Tick();
     /** 轮询唤醒词注册结果；只在文本/状态变化时写 LVGL（页面不可见时安全） */
     void RefreshWakeInfo(uint32_t now_s);
+    /** 轮询 AHT25 温湿度（5 秒），变化时才刷新待机页天气行 */
+    void RefreshEnvironment(uint32_t now_s);
 
     Display* display_ = nullptr;
     std::atomic<bool> idle_{false};
@@ -80,6 +82,13 @@ private:
     int shown_wake_state_ = -1;
     bool wake_config_loaded_ = false;
     uint32_t wake_poll_s_ = 0;
+
+    /* 本机 AHT25 温湿度：只在待机页可见时每 5 秒读一次，变化才刷新 LVGL */
+    bool have_local_env_ = false;
+    bool env_failure_logged_ = false;
+    float local_temperature_ = 0.0f;
+    float local_humidity_ = 0.0f;
+    uint32_t env_poll_s_ = 0;
 };
 
 #endif  // STANDBY_SERVICE_H

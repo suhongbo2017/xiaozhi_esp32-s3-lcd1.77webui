@@ -58,6 +58,8 @@ public:
     /** 由服务（每秒/每次拉取后）调用，页面不可见时也安全 */
     void SetClock(const char* hhmm, const char* date_line);
     void SetWeather(const Weather& weather);
+    /** 本机 AHT25 温湿度读数；valid=false 时天气行回退网络天气 */
+    void SetEnvironment(float temperature, float humidity, bool valid);
     void SetStocks(const std::vector<StockItem>& stocks);
     /**
      * 当前唤醒词与注册状态（页面底部一行）。
@@ -84,6 +86,12 @@ private:
     lv_obj_t* stock_pct_[3] = {nullptr, nullptr, nullptr};
     lv_obj_t* hint_label_ = nullptr;
     lv_obj_t* countdown_label_ = nullptr;
+    Weather weather_;
+    bool env_valid_ = false;
+    float env_temperature_ = 0.0f;
+    float env_humidity_ = 0.0f;
+
+    void RenderWeatherLineLocked();
 #endif
 };
 

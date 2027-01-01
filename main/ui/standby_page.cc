@@ -15,6 +15,7 @@ void StandbyPage::Hide() {}
 bool StandbyPage::visible() const { return false; }
 void StandbyPage::SetClock(const char*, const char*) {}
 void StandbyPage::SetWeather(const Weather&) {}
+void StandbyPage::SetEnvironment(float, float, bool) {}
 void StandbyPage::SetStocks(const std::vector<StockItem>&) {}
 void StandbyPage::SetWakeInfo(const char*, const char*, int, const char*) {}
 void StandbyPage::SetBackground(const lv_image_dsc_t*) {}
@@ -178,7 +179,7 @@ void StandbyPage::CreateIfNeeded() {
     lv_obj_set_pos(weather_label_, 0, kWeatherY);
     lv_obj_set_width(weather_label_, w);
     lv_obj_set_style_text_align(weather_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(weather_label_, LV_LABEL_LONG_CLIP);
+    lv_label_set_long_mode(weather_label_, LV_LABEL_LONG_DOT);
     lv_label_set_text(weather_label_, "天气加载中…");
 
     /* 指数/个股：名称 + 价格/涨跌幅（紧凑版不画涨跌幅列） */
@@ -281,23 +282,48 @@ void StandbyPage::SetWeather(const Weather& weather) {
         return;
     }
     DisplayLockGuard lock(display_);
-    if (!weather.valid) {
-        if (weather_label_ != nullptr) {
-            lv_label_set_text(weather_label_, "天气暂无数据");
-        }
+    weather_ = weather;
+    RenderWeatherLineLocked();
+}
+
+void StandbyPage::SetEnvironment(float temperature, float humidity, bool valid) {
+    if (display_ == nullptr || root_ == nullptr) {
+        return;
+    }
+    DisplayLockGuard lock(display_);
+    env_valid_ = valid;
+    env_temperature_ = temperature;
+    env_humidity_ = humidity;
+    RenderWeatherLineLocked();
+}
+
+void StandbyPage::RenderWeatherLineLocked() {
+    if (weather_label_ == nullptr) {
         return;
     }
     char buf[64];
-    if (weather_label_ != nullptr) {
-        /* 128px 宽放不下湿度，紧凑版只显示描述 + 温度 */
-        if (weather.humidity >= 0 && !kCompact) {
-            snprintf(buf, sizeof(buf), "%s  %.0f°C  湿度%d%%", weather.text.c_str(), weather.temp,
-                     weather.humidity);
+    /* 本机 AHT25 优先：128px 紧凑版只放“室温 + 温度 + 湿度”，不带网络天气描述。 */
+    if (env_valid_) {
+        if (kCompact) {
+            snprintf(buf, sizeof(buf), "室温%.1f°C %.0f%%", env_temperature_, env_humidity_);
         } else {
-            snprintf(buf, sizeof(buf), "%s  %.0f°C", weather.text.c_str(), weather.temp);
+            snprintf(buf, sizeof(buf), "室温 %.1f°C  湿度 %.0f%%", env_temperature_, env_humidity_);
         }
         lv_label_set_text(weather_label_, buf);
+        return;
     }
+    if (!weather_.valid) {
+        lv_label_set_text(weather_label_, "天气暂无数据");
+        return;
+    }
+    /* 128px 宽放不下湿度，紧凑版只显示描述 + 温度 */
+    if (weather_.humidity >= 0 && !kCompact) {
+        snprintf(buf, sizeof(buf), "%s  %.0f°C  湿度%d%%", weather_.text.c_str(), weather_.temp,
+                 weather_.humidity);
+    } else {
+        snprintf(buf, sizeof(buf), "%s  %.0f°C", weather_.text.c_str(), weather_.temp);
+    }
+    lv_label_set_text(weather_label_, buf);
 }
 
 void StandbyPage::SetStocks(const std::vector<StockItem>& stocks) {
