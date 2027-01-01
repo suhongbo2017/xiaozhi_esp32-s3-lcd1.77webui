@@ -49,9 +49,22 @@ ST7789 240×320 + NS4168 + PDM 麦方案改写。
   `NoAudioCodecSimplex`，不会反复重启。
 - PA：GPIO8 接 NS4150B 的 SD/使能脚；`AUDIO_CODEC_PA_PIN` 传给 `Es8311AudioCodec`。
 - 单麦、`AUDIO_INPUT_REFERENCE=false`，没有参考声道，因此不启用设备端 AEC。
-- `config.h` 里保留了一套 `AUDIO_I2S_METHOD_SIMPLEX` 宏，但默认未定义；实际使用双工。回退
-  `NoAudioCodecSimplex` 时使用 `AUDIO_I2S_SPK_GPIO_LRCK=GPIO8`，与 PA 脚相同，这是缺 codec 时的
-  降级路径，不是正常接线。
+- `config.h` 里保留了一套 `AUDIO_I2S_METHOD_SIMPLEX` 宏，但默认未定义；实际使用双工。
+- **替换音频模块（NS4168 I2S 功放 + PDM 数字麦，7 针小板）**：ES8311 探测失败时回退到
+  `NoAudioCodecSimplexPdm`，接线如下：
+
+| 模块引脚（丝印分组） | 接到 ESP32-S3 | 说明 |
+| --- | --- | --- |
+| VCC / GND（PWR） | 3.3V / GND | 必须共地 |
+| LRCLK（SPK） | GPIO8 | I2S 帧时钟 |
+| BCLK（SPK） | GPIO3 | I2S 位时钟 |
+| SDA（SPK） | GPIO7 | **功放 I2S 数据输入 SDATA，不是 I2C** |
+| CLK（MIC） | GPIO5 | PDM 时钟（ESP32 → 麦克风） |
+| DATA（MIC） | GPIO6 | PDM 数据（麦克风 → ESP32） |
+| JST 喇叭座 | 4Ω/8Ω 小喇叭 | 模块自带功放输出 |
+
+  ES8311 的 I2C（GPIO1/2）和原 PA 脚在此模式下不用；旧 `NoAudioCodecSimplex` I2S 麦
+  （GPIO4 WS / GPIO5 SCK / GPIO6 DIN）不适用于该 PDM 模块。
 
 ## 按键
 

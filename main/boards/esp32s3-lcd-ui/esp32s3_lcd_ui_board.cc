@@ -91,8 +91,8 @@ private:
             ESP_LOGI(TAG, "ES8311 found at 7-bit 0x%02X (driver 8-bit addr 0x%02X)", probe_addr,
                      es8311_addr_);
         } else {
-            ESP_LOGW(TAG, "ES8311 not found at 0x18/0x30; audio codec disabled, "
-                          "falling back to NoAudioCodecSimplex");
+            ESP_LOGW(TAG, "ES8311 not found at 0x18/0x30; falling back to NS4168 + PDM mic "
+                          "(NoAudioCodecSimplexPdm)");
         }
     }
 
@@ -378,12 +378,13 @@ public:
                 AUDIO_INPUT_REFERENCE);
             return &audio_codec;
         }
-        /* 没有 ES8311 时不要再构造 Es8311AudioCodec（会 assert 重启），
-         * 与 esp32s3-lcd 板一样退回 Simplex。 */
-        static NoAudioCodecSimplex audio_codec(
+        /* 没有 ES8311 时不要再构造 Es8311AudioCodec（会 assert 重启）。
+         * 换成外置 NS4168（I2S 输入功放）+ PDM 麦克风模块时使用
+         * NoAudioCodecSimplexPdm：扬声器标准 I2S + 麦克风 PDM。 */
+        static NoAudioCodecSimplexPdm audio_codec(
             AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT,
-            AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN);
+            AUDIO_PDM_MIC_GPIO_CLK, AUDIO_PDM_MIC_GPIO_DIN);
         return &audio_codec;
     }
 
